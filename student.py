@@ -21,7 +21,10 @@ def print_state(state):
     }
 
     if 'map' in state and state['map']:
-        for row in state['map']:
+        mirrored_map = [row[::-1] for row in state['map']]
+        rotated_map = list(zip(*mirrored_map))[::-1]
+
+        for row in rotated_map:
             for cell in row:
                 print(colour_map.get(cell, "{}").format(cell), end=' ')
             print()  # Newline after each row
