@@ -21,7 +21,7 @@ def print_state(state):
     }
 
     if 'map' in state and state['map']:
-        print("\n\033[3m47                                                                                            0\033[0m\n")
+        print("\n\033[3m0                                                                                            47\033[0m\n")
         row_num = 0
         mirrored_map = [row[::-1] for row in state['map']]
         rotated_map = list(zip(*mirrored_map))[::-1]
