@@ -48,45 +48,84 @@ async def agent_loop(server_address="localhost:8000", agent_name="student"):
         SPRITES = pygame.image.load("data/pad.png").convert_alpha()
         SCREEN.blit(SPRITES, (0, 0))
 
+        direction_index = 0
+        steps_in_current_direction = 0
+        max_steps_in_current_direction = 1
+        change_direction_counter = 0
+
+        directions = ["w", "d", "s", "a"]  # Up, Right, Down, Left
+        opposite_directions = {"w": "s", "s": "w", "a": "d", "d": "a"}
+
         while True:
             try:
-                state = json.loads(
-                    await websocket.recv()
-                )  # receive game update, this must be called timely or your game will get out of sync with the server
-                print_state(
-                    state
-                )  # print the state, you can use this to further process the game state
-                # Next lines are only for the Human Agent, the key values are nonetheless the correct ones!
+                state = json.loads(await websocket.recv())  # receive game update
+                sight = state.get('sight')
+                body = state.get('body')
+                traverse = state.get('traverse')
+
                 key = ""
-                for event in pygame.event.get():
-                    if event.type == pygame.QUIT:
-                        pygame.quit()
 
-                    if event.type == pygame.KEYDOWN:
-                        if event.key == pygame.K_UP:
-                            key = "w"
-                        elif event.key == pygame.K_LEFT:
-                            key = "a"
-                        elif event.key == pygame.K_DOWN:
-                            key = "s"
-                        elif event.key == pygame.K_RIGHT:
-                            key = "d"
-                        elif event.key == pygame.K_SPACE:
-                            key = " "
-                        elif event.key == pygame.K_a:
-                            key = "A"
-                        elif event.key == pygame.K_b:
-                            key = "B"
+                if sight:
+                    fruit_position = None
+                    agent_position = None
+                    body_positions = set()
 
-                        elif event.key == pygame.K_d:
-                            import pprint
+                    for x in sight.keys():
+                        ydir = sight[x]
+                        for y in ydir.keys():
+                            z = ydir[y]
+                            if z == 2:
+                                fruit_position = (int(x), int(y))
+                            if z == 4:
+                                agent_position = (int(x), int(y))
+                            if z == 1 or z == 4:
+                                body_positions.add((int(x), int(y)))
 
-                            pprint.pprint(state)
+                    if fruit_position and agent_position:
+                        dx = fruit_position[0] - agent_position[0]
+                        dy = fruit_position[1] - agent_position[1]
 
-                        await websocket.send(
-                            json.dumps({"cmd": "key", "key": key})
-                        )  # send key command to server - you must implement this send in the AI agent
-                        break
+                        if abs(dx) > abs(dy):
+                            if dx > 0:
+                                key = "d"
+                            else:
+                                key = "a"
+                        else:
+                            if dy > 0:
+                                key = "s"
+                            else:
+                                key = "w"
+
+                        # Avoid moving into the body
+                        next_position = {
+                            "w": (agent_position[0], agent_position[1] - 1),
+                            "s": (agent_position[0], agent_position[1] + 1),
+                            "a": (agent_position[0] - 1, agent_position[1]),
+                            "d": (agent_position[0] + 1, agent_position[1]),
+                        }[key]
+
+                        if next_position in body_positions:
+                            key = directions[direction_index]
+                    else:
+                        # No fruit in sight, move in a spiral pattern
+                        key = directions[direction_index]
+                        steps_in_current_direction += 1
+
+                        if steps_in_current_direction >= max_steps_in_current_direction:
+                            steps_in_current_direction = 0
+                            direction_index = (direction_index + 1) % len(directions)
+                            change_direction_counter += 1
+
+                            if change_direction_counter % 2 == 0:
+                                max_steps_in_current_direction += 1
+
+                # Avoid moving in the opposite direction of the current movement
+                if key and opposite_directions[key] == directions[(direction_index - 1) % len(directions)]:
+                    direction_index = (direction_index + 1) % len(directions)
+                    key = directions[direction_index]
+
+                await websocket.send(json.dumps({"cmd": "key", "key": key}))  # send key command to server
+
             except websockets.exceptions.ConnectionClosedOK:
                 print("Server has cleanly disconnected us")
                 return
@@ -94,8 +133,7 @@ async def agent_loop(server_address="localhost:8000", agent_name="student"):
             # Next line is not needed for AI agent
             pygame.display.flip()
 
-
-# DO NOT CHANGE THE LINES BELLOW
+# DO NOT CHANGE THE LINES BELOW
 # You can change the default values using the command line, example:
 # $ NAME='arrumador' python3 client.py
 loop = asyncio.get_event_loop()
