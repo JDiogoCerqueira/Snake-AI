@@ -56,15 +56,17 @@ async def agent_loop(server_address="localhost:8000", agent_name="student"):
             try:
                 state = json.loads(await websocket.recv())  # receive game update
                 sight = state.get('sight')
-                body = state.get('body')
+                body = state.get('body')  # [ [ x,y ] , ... , [ x,y ] ]
                 traverse = state.get('traverse')
 
                 key = ""
 
                 if sight:
                     fruit_position = None
+                    super_fruit_position = None
                     agent_position = None
-                    body_positions = set()
+                    body_positions = set(tuple(pos) for pos in body)
+                    wall_positions = set()
 
                     for x in sight.keys():
                         ydir = sight[x]
@@ -72,14 +74,18 @@ async def agent_loop(server_address="localhost:8000", agent_name="student"):
                             z = ydir[y]
                             if z == 2:
                                 fruit_position = (int(x), int(y))
-                            if z == 4:
+                            elif z == 3:
+                                super_fruit_position = (int(x), int(y))
+                            elif z == 4:
                                 agent_position = (int(x), int(y))
-                            if z == 1 or z == 4:
-                                body_positions.add((int(x), int(y)))
+                            elif z == 1:
+                                wall_positions.add((int(x), int(y)))
 
-                    if fruit_position and agent_position:
-                        dx = fruit_position[0] - agent_position[0]
-                        dy = fruit_position[1] - agent_position[1]
+                    target_position = fruit_position or super_fruit_position
+
+                    if target_position and agent_position:
+                        dx = target_position[0] - agent_position[0]
+                        dy = target_position[1] - agent_position[1]
 
                         if abs(dx) > abs(dy):
                             if dx > 0:
@@ -92,7 +98,7 @@ async def agent_loop(server_address="localhost:8000", agent_name="student"):
                             else:
                                 key = "w"
 
-                        # Avoid moving into the body or moving backwards
+                        # Avoid moving into the body, walls, or moving backwards
                         next_position = {
                             "w": (agent_position[0], agent_position[1] - 1),
                             "s": (agent_position[0], agent_position[1] + 1),
@@ -100,7 +106,11 @@ async def agent_loop(server_address="localhost:8000", agent_name="student"):
                             "d": (agent_position[0] + 1, agent_position[1]),
                         }[key]
 
-                        if next_position in body_positions or key == opposite_directions[current_direction]:
+                        if (next_position in body_positions or
+                            (not traverse and (next_position in wall_positions or
+                                               next_position[0] < 0 or next_position[1] < 0 or
+                                               next_position[0] >= 30 or next_position[1] >= 30)) or
+                            key == opposite_directions[current_direction]):
                             key = ""
                     else:
                         # No fruit in sight, move in a spiral pattern
@@ -113,7 +123,11 @@ async def agent_loop(server_address="localhost:8000", agent_name="student"):
                                 "d": (agent_position[0] + 1, agent_position[1]),
                             }[key]
 
-                            if next_position not in body_positions and key != opposite_directions[current_direction]:
+                            if (next_position not in body_positions and
+                                (traverse or (next_position not in wall_positions and
+                                              next_position[0] >= 0 and next_position[1] >= 0 and
+                                              next_position[0] < 30 and next_position[1] < 30)) and
+                                key != opposite_directions[current_direction]):
                                 break
 
                             direction_index = (direction_index + 1) % len(directions)
