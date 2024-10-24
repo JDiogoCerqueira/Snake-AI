@@ -3,6 +3,7 @@ import asyncio
 import getpass
 import json
 import os
+import collections
 
 # Next 4 lines are not needed for AI agents, please remove them from your code!
 import pygame
@@ -37,24 +38,22 @@ def print_state(state):
     else:
         print(f"\n{state}")
 
+
 async def agent_loop(server_address="localhost:8000", agent_name="student"):
     """Example client loop."""
     async with websockets.connect(f"ws://{server_address}/player") as websocket:
         # Receive information about static game properties
         await websocket.send(json.dumps({"cmd": "join", "name": agent_name}))
 
-        direction_index = 0
-        steps_in_current_direction = 0
-        max_steps_in_current_direction = 1
-        change_direction_counter = 0
-
         directions = ["w", "d", "s", "a"]  # Up, Right, Down, Left
         opposite_directions = {"w": "s", "s": "w", "a": "d", "d": "a"}
+        direction_vectors = {"w": (0, -1), "s": (0, 1), "a": (-1, 0), "d": (1, 0)}
         current_direction = "d"  # Start moving to the right
 
         while True:
             try:
                 state = json.loads(await websocket.recv())  # receive game update
+                print_state(state)
                 sight = state.get('sight')
                 body = state.get('body')  # [ [ x,y ] , ... , [ x,y ] ]
                 traverse = state.get('traverse')
@@ -109,38 +108,32 @@ async def agent_loop(server_address="localhost:8000", agent_name="student"):
                         if (next_position in body_positions or
                             (not traverse and (next_position in wall_positions or
                                                next_position[0] < 0 or next_position[1] < 0 or
-                                               next_position[0] >= 30 or next_position[1] >= 30)) or
+                                               next_position[0] >= 47 or next_position[1] >= 23)) or
                             key == opposite_directions[current_direction]):
                             key = ""
                     else:
-                        # No fruit in sight, move in a spiral pattern
-                        while True:
-                            key = directions[direction_index]
-                            next_position = {
-                                "w": (agent_position[0], agent_position[1] - 1),
-                                "s": (agent_position[0], agent_position[1] + 1),
-                                "a": (agent_position[0] - 1, agent_position[1]),
-                                "d": (agent_position[0] + 1, agent_position[1]),
-                            }[key]
+                        # No fruit in sight, use BFS to explore the map
+                        queue = collections.deque([(agent_position, [])])
+                        visited = set()
+                        found_move = False
 
-                            if (next_position not in body_positions and
-                                (traverse or (next_position not in wall_positions and
-                                              next_position[0] >= 0 and next_position[1] >= 0 and
-                                              next_position[0] < 30 and next_position[1] < 30)) and
-                                key != opposite_directions[current_direction]):
-                                break
+                        while queue and not found_move:
+                            current_pos, path = queue.popleft()
+                            for direction in directions:
+                                next_pos = (current_pos[0] + direction_vectors[direction][0],
+                                            current_pos[1] + direction_vectors[direction][1])
 
-                            direction_index = (direction_index + 1) % len(directions)
-
-                        steps_in_current_direction += 1
-
-                        if steps_in_current_direction >= max_steps_in_current_direction:
-                            steps_in_current_direction = 0
-                            direction_index = (direction_index + 1) % len(directions)
-                            change_direction_counter += 1
-
-                            if change_direction_counter % 2 == 0:
-                                max_steps_in_current_direction += 1
+                                if (next_pos not in visited and
+                                    next_pos not in body_positions and
+                                    (traverse or (next_pos not in wall_positions and
+                                                  next_pos[0] >= 0 and next_pos[1] >= 0 and
+                                                  next_pos[0] < 47 and next_pos[1] < 23))):
+                                    if not path:
+                                        key = direction
+                                        found_move = True
+                                        break
+                                    queue.append((next_pos, path + [direction]))
+                                    visited.add(next_pos)
 
                 # Update current direction
                 if key:
