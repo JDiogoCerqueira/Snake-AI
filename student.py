@@ -43,11 +43,6 @@ async def agent_loop(server_address="localhost:8000", agent_name="student"):
         # Receive information about static game properties
         await websocket.send(json.dumps({"cmd": "join", "name": agent_name}))
 
-        # Next 3 lines are not needed for AI agent
-        SCREEN = pygame.display.set_mode((299, 123))
-        SPRITES = pygame.image.load("data/pad.png").convert_alpha()
-        SCREEN.blit(SPRITES, (0, 0))
-
         direction_index = 0
         steps_in_current_direction = 0
         max_steps_in_current_direction = 1
@@ -55,6 +50,7 @@ async def agent_loop(server_address="localhost:8000", agent_name="student"):
 
         directions = ["w", "d", "s", "a"]  # Up, Right, Down, Left
         opposite_directions = {"w": "s", "s": "w", "a": "d", "d": "a"}
+        current_direction = "d"  # Start moving to the right
 
         while True:
             try:
@@ -96,7 +92,7 @@ async def agent_loop(server_address="localhost:8000", agent_name="student"):
                             else:
                                 key = "w"
 
-                        # Avoid moving into the body
+                        # Avoid moving into the body or moving backwards
                         next_position = {
                             "w": (agent_position[0], agent_position[1] - 1),
                             "s": (agent_position[0], agent_position[1] + 1),
@@ -104,7 +100,7 @@ async def agent_loop(server_address="localhost:8000", agent_name="student"):
                             "d": (agent_position[0] + 1, agent_position[1]),
                         }[key]
 
-                        if next_position in body_positions:
+                        if next_position in body_positions or key == opposite_directions[current_direction]:
                             key = ""
                     else:
                         # No fruit in sight, move in a spiral pattern
@@ -117,7 +113,7 @@ async def agent_loop(server_address="localhost:8000", agent_name="student"):
                                 "d": (agent_position[0] + 1, agent_position[1]),
                             }[key]
 
-                            if next_position not in body_positions:
+                            if next_position not in body_positions and key != opposite_directions[current_direction]:
                                 break
 
                             direction_index = (direction_index + 1) % len(directions)
@@ -132,20 +128,15 @@ async def agent_loop(server_address="localhost:8000", agent_name="student"):
                             if change_direction_counter % 2 == 0:
                                 max_steps_in_current_direction += 1
 
-                # Avoid moving in the opposite direction of the current movement
-                if key and opposite_directions[key] == directions[(direction_index - 1) % len(directions)]:
-                    direction_index = (direction_index + 1) % len(directions)
-                    key = directions[direction_index]
+                # Update current direction
+                if key:
+                    current_direction = key
 
                 await websocket.send(json.dumps({"cmd": "key", "key": key}))  # send key command to server
 
             except websockets.exceptions.ConnectionClosedOK:
                 print("Server has cleanly disconnected us")
                 return
-
-            # Next line is not needed for AI agent
-            pygame.display.flip()
-
 
 # DO NOT CHANGE THE LINES BELOW
 # You can change the default values using the command line, example:
