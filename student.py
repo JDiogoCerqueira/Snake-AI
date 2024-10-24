@@ -105,10 +105,23 @@ async def agent_loop(server_address="localhost:8000", agent_name="student"):
                         }[key]
 
                         if next_position in body_positions:
-                            key = directions[direction_index]
+                            key = ""
                     else:
                         # No fruit in sight, move in a spiral pattern
-                        key = directions[direction_index]
+                        while True:
+                            key = directions[direction_index]
+                            next_position = {
+                                "w": (agent_position[0], agent_position[1] - 1),
+                                "s": (agent_position[0], agent_position[1] + 1),
+                                "a": (agent_position[0] - 1, agent_position[1]),
+                                "d": (agent_position[0] + 1, agent_position[1]),
+                            }[key]
+
+                            if next_position not in body_positions:
+                                break
+
+                            direction_index = (direction_index + 1) % len(directions)
+
                         steps_in_current_direction += 1
 
                         if steps_in_current_direction >= max_steps_in_current_direction:
@@ -132,6 +145,7 @@ async def agent_loop(server_address="localhost:8000", agent_name="student"):
 
             # Next line is not needed for AI agent
             pygame.display.flip()
+
 
 # DO NOT CHANGE THE LINES BELOW
 # You can change the default values using the command line, example:
