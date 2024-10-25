@@ -4,6 +4,7 @@ import getpass
 import json
 import os
 import websockets
+import random
 
 async def agent_loop(server_address="localhost:8000", agent_name="student"):
     """Example client loop."""
@@ -11,18 +12,36 @@ async def agent_loop(server_address="localhost:8000", agent_name="student"):
         # Receive information about static game properties
         await websocket.send(json.dumps({"cmd": "join", "name": agent_name}))
 
+        # let's assume the body always starts facing the right
+        direction = "w"
+        opposite_direction = {
+            "w" : "s",
+            "a" : "d",
+            "s" : "w",
+            "d" : "a"
+        }
+        keys = ["w", "a", "s", "d"]
+
         while True:
             try:
                 state = json.loads(
                     await websocket.recv()
                 )  # receive game update, this must be called timely or your game will get out of sync with the server
 
-                print(state)
+                # for debugging only
+                # print(state)
 
                 key = ""
 
-                while True:
-                    # Decide on the best key
+                # Decide on the best key
+                while "body" in state:
+                    while key == "" or key == opposite_direction[direction]:
+                        # a highly sophisticated search algorithm, pushing the limits of conventional understanding
+                        key = random.choice(keys)
+
+                    direction = key
+
+                    print(f"KEY: {key}")
 
                     await websocket.send(
                         json.dumps({"cmd": "key", "key": key})
