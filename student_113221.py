@@ -45,10 +45,13 @@ async def agent_loop(server_address="localhost:8000", agent_name="student"):
 
                 key = ""
 
-                await websocket.send(
-                    json.dumps({"cmd": "key", "key": key})
-                )  # send key command to server - you must implement this send in the AI agent
-                break
+                while True:
+                    # Decide on the best key
+
+                    await websocket.send(
+                        json.dumps({"cmd": "key", "key": key})
+                    )  # send key command to server - you must implement this send in the AI agent
+                    break
 
             except websockets.exceptions.ConnectionClosedOK:
                 print("Server has cleanly disconnected us")
