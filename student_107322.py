@@ -43,7 +43,10 @@ async def traverse_chase(websocket, map_size, body, foodx, foody):
 
 
 async def traverse_search(websocket, map_size, body, sight_range, sight):
-    return 
+
+    await websocket.send(json.dumps({"cmd": "key", "key": "d"}))
+    return
+
 
 
 async def no_traverse_chase(websocket, map_size, body, foodx, foody, map_walls):
@@ -142,14 +145,15 @@ async def agent_loop(server_address="localhost:8000", agent_name="student"):
                 
                 sight_range = state.get('range')
                 
-                #traverse = state.get('traverse')
-                traverse = False
+                traverse = state.get('traverse')
                 
                 sight = state.get('sight')
                 
                 # if the map is traversable
                 
                 if traverse:
+                    
+                    food_found = False
                     
                     if sight:
                         for x in sight:
@@ -159,11 +163,15 @@ async def agent_loop(server_address="localhost:8000", agent_name="student"):
                                 if sight[x][y] == 2 or sight[x][y] == 3:
                                     
                                     await traverse_chase(websocket, map_size, body, int(x), int(y))
+                                    food_found = True
+                                    break
+                                
+                            if food_found:
+                                break
                                     
-                                # if no food or superfood is in sight, search algorithm
-                                else:
-                                    
-                                    await traverse_search(websocket, map_size, body, sight_range, sight)
+                    # if no food or superfood is in sight, search algorithm
+                    if not food_found:
+                        await traverse_search(websocket, map_size, body, sight_range, sight)
                                     
                                     
                              
@@ -171,6 +179,8 @@ async def agent_loop(server_address="localhost:8000", agent_name="student"):
                 # if the map is not traversable
                 
                 else:
+                    
+                    food_found = False
                     
                     if sight:
                         for x in sight:
@@ -180,11 +190,16 @@ async def agent_loop(server_address="localhost:8000", agent_name="student"):
                                 if sight[x][y] == 2 or sight[x][y] == 3:
                                     
                                     await no_traverse_chase(websocket, map_size, body, int(x), int(y), map_walls)
+                                    food_found = True
+                                    break
+                                
+                            if food_found:
+                                break
                                     
-                                # if no food or superfood is in sight, search algorithm
-                                else:
-                                    
-                                    await no_traverse_search(websocket, map_size, body, sight_range, sight, map_walls)
+                    # if no food or superfood is in sight, search algorithm
+                    if not food_found:
+                        
+                        await no_traverse_search(websocket, map_size, body, sight_range, sight, map_walls)
 
                 
                 #human start
