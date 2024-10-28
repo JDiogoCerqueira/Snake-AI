@@ -17,6 +17,36 @@ def wrap_around(x, y, width, height):
     return x % width, y % height
 
 
+def body_parts_are_separated(head, body, map_size):
+    width, height = map_size
+
+    wrapped_head_x, wrapped_head_y = wrap_around(head[0], head[1], width, height)
+
+    head_left = wrapped_head_x < width // 2
+    body_left = body[1][0] < width // 2  
+
+    head_top = wrapped_head_y < height // 2
+    body_top = body[1][1] < height // 2  
+
+    return (head_left != body_left) or (head_top != body_top)
+
+
+def isgoingleft(head, body, map_size):
+    wrapped_head_x = wrap_around(head[0] + 1, head[1], *map_size)[0]
+    return wrapped_head_x == body[1][0]
+
+def isgoingright(head, body, map_size):
+    wrapped_head_x = wrap_around(head[0] - 1, head[1], *map_size)[0]
+    return wrapped_head_x == body[1][0]
+
+def isgoingdown(head, body, map_size):
+    wrapped_head_y = wrap_around(head[0], head[1] - 1, *map_size)[1]
+    return wrapped_head_y == body[1][1]
+
+def isgoingup(head, body, map_size):
+    wrapped_head_y = wrap_around(head[0], head[1] + 1, *map_size)[1]
+    return wrapped_head_y == body[1][1]
+
 def traverse_chase(map_size, body, foodx, foody):
     head = tuple(body[0])  
     target_position = (foodx, foody)
@@ -41,38 +71,46 @@ def traverse_chase(map_size, body, foodx, foody):
     return ""
 
 
-def traverse_search(map_size, body, sight_range, sight):
 
-    return "d"
+# strategy: always go right when no fruit is in sight, changing the diretion down and going (range*2+1) down when it reaches the starting point (completes a whole lap) and then keep going right again
+# traverse is on so the snake can cross the edges and walls
+# keep track of the direction the snake is going and the number of steps it has taken in that direction. When the snake completes a whole lap, change the direction down and go (range*2+1) down
+def traverse_search(map_size, body, sight_range):
+    direction = 'd'
+    steps = 0
+    lap_length = map_size[0]  
+    return ""
 
 
 
+#this has a problem, when the fruit is in the other side of the map and traverse is off the snake cant cross the edges so it has to go the long way through the map but, if the snake is going straight against the wall and the fuit is in the exact row (or column) but on the other side, the command sent is to go straight back, obviously making the snake hit its own body.
+#if for example the head is in [2,3] and the body  [1,3] and it is going right, it cant send "a"
 def no_traverse_chase(map_size, body, foodx, foody, map_walls):
-    head = tuple(body[0])  # Get the snake's head position
+    head = tuple(body[0])
     target_position = (foodx, foody)
     width, height = map_size
 
-    queue = collections.deque([(head, [])])  # Queue of positions to explore
-    visited = set([head])  # Track visited positions to avoid revisiting
+    queue = collections.deque([(head, [])])
+    visited = set([head])
 
     while queue:
         (x, y), path = queue.popleft()
 
-        # If target position (food) is reached, send the first move command in the path
+
         if (x, y) == target_position:
             if path:
                 return path[0]
 
-        # Explore each possible direction and apply boundary and obstacle checks
+
         for direction, (dx, dy) in zip(["w", "s", "a", "d"], [(0, -1), (0, 1), (-1, 0), (1, 0)]):
             nx, ny = x + dx, y + dy
 
-            # Check if the new position is within the map boundaries
+
             if 0 <= nx < width and 0 <= ny < height:
-                # Check if the new position is not a wall, body, or already visited
+
                 if (nx, ny) not in visited and (nx, ny) not in body and (nx, ny) not in map_walls:
                     visited.add((nx, ny))
-                    queue.append(((nx, ny), path + [direction]))  # Append path with the new direction
+                    queue.append(((nx, ny), path + [direction]))
 
     return ""
 
@@ -170,7 +208,7 @@ async def agent_loop(server_address="localhost:8000", agent_name="student"):
                                     
                     # if no food or superfood is in sight, search algorithm
                     if not food_found:
-                        key = traverse_search(map_size, body, sight_range, sight)
+                        key = traverse_search(map_size, body, sight_range)
                                     
                                     
                              
