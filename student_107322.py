@@ -42,38 +42,45 @@ async def traverse_chase(websocket, map_size, body, foodx, foody):
     return
 
 
-async def traverse_search(websocket, map_size, body, range, sight):
+async def traverse_search(websocket, map_size, body, sight_range, sight):
     return 
 
 
-async def no_traverse_chase(websocket, map_size, body, foodx, foody):
-    head = tuple(body[0])  
+async def no_traverse_chase(websocket, map_size, body, foodx, foody, map_walls):
+    head = tuple(body[0])  # Get the snake's head position
     target_position = (foodx, foody)
     width, height = map_size
 
-    queue = collections.deque([(head, [])])  
-    visited = set([head])  
+    queue = collections.deque([(head, [])])  # Queue of positions to explore
+    visited = set([head])  # Track visited positions to avoid revisiting
 
     while queue:
         (x, y), path = queue.popleft()
 
+        # If target position (food) is reached, send the first move command in the path
         if (x, y) == target_position:
-            if path:  
+            if path:
                 await websocket.send(json.dumps({"cmd": "key", "key": path[0]}))
             return
 
+        # Explore each possible direction and apply boundary and obstacle checks
         for direction, (dx, dy) in zip(["w", "s", "a", "d"], [(0, -1), (0, 1), (-1, 0), (1, 0)]):
             nx, ny = x + dx, y + dy
 
-            if 0 <= nx < width and 0 <= ny < height and (nx, ny) not in visited and (nx, ny) not in body:
-                visited.add((nx, ny))
-                queue.append(((nx, ny), path + [direction]))
+            # Check if the new position is within the map boundaries
+            if 0 <= nx < width and 0 <= ny < height:
+                # Check if the new position is not a wall, body, or already visited
+                if (nx, ny) not in visited and (nx, ny) not in body and (nx, ny) not in map_walls:
+                    visited.add((nx, ny))
+                    queue.append(((nx, ny), path + [direction]))  # Append path with the new direction
 
     return
 
 
 
-async def no_traverse_search(websocket, map_size, body, range, sight):
+
+
+async def no_traverse_search(websocket, map_size, body, sight_range, sight, map_walls):
     return 
    
 async def agent_loop(server_address="localhost:8000", agent_name="student"):
@@ -88,7 +95,9 @@ async def agent_loop(server_address="localhost:8000", agent_name="student"):
         SCREEN.blit(SPRITES, (0, 0))
         
         get_map_size = False
+        get_map_walls = False
         map_size = []
+        map_walls = []
 
         while True:
             try:
@@ -103,6 +112,7 @@ async def agent_loop(server_address="localhost:8000", agent_name="student"):
                 key = ""
                 
                 #  state[size] = [ x, y ] (width - height, of the map)
+                #  state[map] = [x][y] = 1 (wall), 0 (empty) (map of the game, x corresponds to width/columns and y to height/rows) [y1, y2, y3, ... , yn] [y1, y2, y3, ... , yn] ... [y1, y2, y3, ... , yn]
                 #  state[body] = [ [ x,y ] , ... , [ x,y ] ] (positions of the body)
                 #  state[range] = int (range of sight)
                 #  state[traverse] = bool (if the map is traversable)
@@ -115,12 +125,25 @@ async def agent_loop(server_address="localhost:8000", agent_name="student"):
                 if (not get_map_size) and map_size_state:
                     map_size = map_size_state
                     get_map_size = True
+                    
+                map_state = state.get('map')
+                
+                if map_state and not get_map_walls:
+
+                    for x in range(len(map_state)):  
+                        for y in range(len(map_state[x])): 
+                            if map_state[x][y] == 1: 
+                                map_walls.append((x, y))  
+
+                    get_map_walls = True
+                
 
                 body = state.get('body')
                 
-                range = state.get('range')
+                sight_range = state.get('range')
                 
-                traverse = state.get('traverse')
+                #traverse = state.get('traverse')
+                traverse = False
                 
                 sight = state.get('sight')
                 
@@ -140,7 +163,8 @@ async def agent_loop(server_address="localhost:8000", agent_name="student"):
                                 # if no food or superfood is in sight, search algorithm
                                 else:
                                     
-                                    await traverse_search(websocket, map_size, body, range, sight)
+                                    await traverse_search(websocket, map_size, body, sight_range, sight)
+                                    
                                     
                              
                                    
@@ -154,11 +178,13 @@ async def agent_loop(server_address="localhost:8000", agent_name="student"):
                                 
                                 # if food or superfood is in sight, chase algorithm
                                 if sight[x][y] == 2 or sight[x][y] == 3:
-                                    await no_traverse_chase(websocket, map_size, body, int(x), int(y))
+                                    
+                                    await no_traverse_chase(websocket, map_size, body, int(x), int(y), map_walls)
                                     
                                 # if no food or superfood is in sight, search algorithm
                                 else:
-                                    await no_traverse_search(websocket, map_size, body, range, sight)
+                                    
+                                    await no_traverse_search(websocket, map_size, body, sight_range, sight, map_walls)
 
                 
                 #human start
