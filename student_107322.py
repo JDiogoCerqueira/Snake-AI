@@ -72,14 +72,26 @@ def traverse_chase(map_size, body, foodx, foody):
 
 
 
-# strategy: always go right when no fruit is in sight, changing the diretion down and going (range*2+1) down when it reaches the starting point (completes a whole lap) and then keep going right again
-# traverse is on so the snake can cross the edges and walls
-# keep track of the direction the snake is going and the number of steps it has taken in that direction. When the snake completes a whole lap, change the direction down and go (range*2+1) down
-def traverse_search(map_size, body, sight_range):
-    direction = 'd'
-    steps = 0
-    lap_length = map_size[0]  
-    return ""
+def traverse_search(map_size, body, sight_range, counter_down_steps, current_position, search_target_position):
+    head_x, head_y = body[0]
+    width, height = map_size
+
+    if head_x != search_target_position[0]:
+        next_x = (head_x + 1) % width
+        if (next_x, head_y) not in body:  
+            return "d"
+
+    if counter_down_steps < sight_range * 2:
+        next_y = (head_y + 1) % height
+        if (head_x, next_y) not in body:  
+            return "s"
+
+    next_x = (head_x + 1) % width
+    if (next_x, head_y) not in body:
+        return "d"
+
+    return "s"
+
 
 
 
@@ -117,9 +129,41 @@ def no_traverse_chase(map_size, body, foodx, foody, map_walls):
 
 
 
-def no_traverse_search(map_size, body, sight_range, sight, map_walls):
+def no_traverse_search(map_size, body, sight_range, sight, map_walls, counter_down_steps_no_traverse, current_direction, counter_up_steps_no_traverse):
+    width, height = map_size
+    head_x, head_y = body[0] 
+    if current_direction == "s" and counter_down_steps_no_traverse < sight_range*2:
+        if head_y + 1 < height and (head_x, head_y + 1) not in body and (head_x, head_y + 1) not in map_walls:
+            return "s"  # continue moving down
+        else:
+            return ""  # wait if down is blocked
     
-    return ""
+
+    elif current_direction == "s":
+        # once down movement reaches limit, decide to go left or right based on position
+        if head_x < width // 2:
+            return "d"  
+        else:
+            return "a" 
+         
+    elif current_direction == "d":
+        if head_x + 1 < width and (head_x + 1, head_y) not in body and (head_x + 1, head_y) not in map_walls:
+            return "d"  # continue moving right
+        else:
+            # if at right edge, switch to move down 
+            return "s"  
+
+    elif current_direction == "a":
+        if head_x - 1 >= 0 and (head_x - 1, head_y) not in body and (head_x - 1, head_y) not in map_walls:
+            return "a"  # continue moving left
+        else:
+            # if at left edge, switch to move down 
+            return "s"  
+        
+    else:
+        return "d"
+    
+    
 
 
    
@@ -138,6 +182,12 @@ async def agent_loop(server_address="localhost:8000", agent_name="student"):
         get_map_walls = False
         map_size = []
         map_walls = []
+        get_current_position = False
+        counter_down_steps = 0
+        counter_down_steps_no_traverse = 0
+        counter_up_steps_no_traverse = 0
+        current_position = ()
+        search_target_position = ()
 
         while True:
             try:
@@ -208,7 +258,18 @@ async def agent_loop(server_address="localhost:8000", agent_name="student"):
                                     
                     # if no food or superfood is in sight, search algorithm
                     if not food_found:
-                        key = traverse_search(map_size, body, sight_range)
+                        if isgoingdown(body[0], body, map_size):
+                            counter_down_steps += 1
+                            get_current_position = False
+                            
+                        if isgoingright(body[0], body, map_size):
+                            counter_down_steps = 0
+                            if not get_current_position:
+                                current_position = body[0]
+                                search_target_position = wrap_around(current_position[0] + map_size[0] - 1, current_position[1], map_size[0], map_size[1])
+                                get_current_position = True
+                        
+                        key = traverse_search(map_size, body, sight_range, counter_down_steps, current_position, search_target_position)
                                     
                                     
                              
@@ -235,8 +296,27 @@ async def agent_loop(server_address="localhost:8000", agent_name="student"):
                                     
                     # if no food or superfood is in sight, search algorithm
                     if not food_found:
-                        
-                        key = no_traverse_search(map_size, body, sight_range, sight, map_walls)
+                        if body:
+                            if isgoingdown(body[0], body, map_size):
+                                counter_down_steps_no_traverse += 1
+                                counter_up_steps_no_traverse = 0
+                                current_direction = "s"
+                                
+                            if isgoingright(body[0], body, map_size):
+                                counter_down_steps_no_traverse = 0
+                                counter_up_steps_no_traverse = 0
+                                current_direction = "d"
+                            
+                            if isgoingleft(body[0], body, map_size):
+                                counter_down_steps_no_traverse = 0
+                                counter_up_steps_no_traverse = 0
+                                current_direction = "a"
+                                
+                            if isgoingup(body[0], body, map_size):
+                                counter_down_steps_no_traverse = 0
+                                counter_up_steps_no_traverse +=1
+                                current_direction = "w"
+                            key = no_traverse_search(map_size, body, sight_range, sight, map_walls, counter_down_steps_no_traverse, current_direction, counter_up_steps_no_traverse)
 
                 
                 await websocket.send(json.dumps({"cmd": "key", "key": key}))
