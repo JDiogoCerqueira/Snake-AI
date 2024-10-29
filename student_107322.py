@@ -75,6 +75,16 @@ def traverse_chase(map_size, body, foodx, foody):
 def traverse_search(map_size, body, sight_range, counter_down_steps, current_position, search_target_position):
     head_x, head_y = body[0]
     width, height = map_size
+    
+    if isgoingleft(body[0], body, map_size):
+        next_y = (head_y + 1) % height
+        if (head_x, next_y) not in body:
+            return "s"
+         
+    if isgoingup(body[0], body, map_size):
+        next_x = (head_x + 1) % width
+        if (next_x, head_y) not in body:
+            return "d"
 
     if head_x != search_target_position[0]:
         next_x = (head_x + 1) % width
@@ -90,10 +100,7 @@ def traverse_search(map_size, body, sight_range, counter_down_steps, current_pos
     if (next_x, head_y) not in body:
         return "d"
 
-    return "s"
-
-
-
+    return ""
 
 #this has a problem, when the fruit is in the other side of the map and traverse is off the snake cant cross the edges so it has to go the long way through the map but, if the snake is going straight against the wall and the fuit is in the exact row (or column) but on the other side, the command sent is to go straight back, obviously making the snake hit its own body.
 #if for example the head is in [2,3] and the body  [1,3] and it is going right, it cant send "a"
@@ -131,38 +138,42 @@ def no_traverse_chase(map_size, body, foodx, foody, map_walls):
 
 def no_traverse_search(map_size, body, sight_range, sight, map_walls, counter_down_steps_no_traverse, current_direction, counter_up_steps_no_traverse):
     width, height = map_size
-    head_x, head_y = body[0] 
-    if current_direction == "s" and counter_down_steps_no_traverse < sight_range*2:
-        if head_y + 1 < height and (head_x, head_y + 1) not in body and (head_x, head_y + 1) not in map_walls:
-            return "s"  # continue moving down
-        else:
-            return ""  # wait if down is blocked
-    
+    head_x, head_y = body[0]
 
-    elif current_direction == "s":
-        # once down movement reaches limit, decide to go left or right based on position
-        if head_x < width // 2:
-            return "d"  
+    if current_direction == "s":
+        if head_y + 1 < height and (head_x, head_y + 1) not in body and (head_x, head_y + 1) not in map_walls:
+            return "s"
         else:
-            return "a" 
-         
+            if head_y >= height - 1:
+                return "a"
+            return "d"
+
+    elif current_direction == "w":
+        if head_y - 1 >= 0 and (head_x, head_y - 1) not in body and (head_x, head_y - 1) not in map_walls:
+            return "w" 
+        else:
+            return "d" 
+
     elif current_direction == "d":
         if head_x + 1 < width and (head_x + 1, head_y) not in body and (head_x + 1, head_y) not in map_walls:
-            return "d"  # continue moving right
+            return "d" 
         else:
-            # if at right edge, switch to move down 
+          
             return "s"  
 
     elif current_direction == "a":
         if head_x - 1 >= 0 and (head_x - 1, head_y) not in body and (head_x - 1, head_y) not in map_walls:
-            return "a"  # continue moving left
+            return "a"  
         else:
-            # if at left edge, switch to move down 
-            return "s"  
-        
-    else:
-        return "d"
-    
+            
+            return "s" 
+
+    if head_y >= height - 1:
+        return "a"
+
+    return "s" 
+
+
     
 
 
