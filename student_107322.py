@@ -102,7 +102,10 @@ def traverse_search(map_size, body, sight_range, counter_down_steps, current_pos
 
     return ""
 
-#this has a problem, when the fruit is in the other side of the map and traverse is off the snake cant cross the edges so it has to go the long way through the map but, if the snake is going straight against the wall and the fuit is in the exact row (or column) but on the other side, the command sent is to go straight back, obviously making the snake hit its own body.
+#this has a problem, when the fruit is in the other side of the map and traverse is off the snake cant cross the edges
+# so it has to go the long way through the map but,
+# if the snake is going straight against the wall and the fuit is in the exact row (or column) but on the other side,
+# the command sent is to go straight back, obviously making the snake hit its own body.
 #if for example the head is in [2,3] and the body  [1,3] and it is going right, it cant send "a"
 def no_traverse_chase(map_size, body, foodx, foody, map_walls):
     head = tuple(body[0])
@@ -224,14 +227,16 @@ async def agent_loop(server_address="localhost:8000", agent_name="student"):
                 #  value = 0 (empty), 1 (wall), 2 (food), 3 (superfood), 4 (snake body)
                 #  superfood can change traversability of the map, increase the size of the snake and change range of sight
                 
+
                 map_size_state = state.get('size')
                 
+                # get the size of the map, should only be done once
                 if (not get_map_size) and map_size_state:
                     map_size = map_size_state
                     get_map_size = True
-                    
-                map_state = state.get('map')
                 
+                # get the walls of the map
+                map_state = state.get('map')                
                 if map_state and not get_map_walls:
 
                     for x in range(len(map_state)):  
@@ -241,21 +246,24 @@ async def agent_loop(server_address="localhost:8000", agent_name="student"):
 
                     get_map_walls = True
                 
-
+                # get all info about snake body
                 body = state.get('body')
                 
+                # get the range of sight
                 sight_range = state.get('range')
                 
+                # get if the map is traversable
                 traverse = state.get('traverse')
                 
+                # get the sight of the snake
                 sight = state.get('sight')
                 
                 # if the map is traversable
-                
                 if traverse:
                     
                     food_found = False
                     
+                    # if food or superfood is in sight, chase algorithm
                     if sight:
                         for x in sight:
                             for y in sight[x]:
@@ -272,9 +280,10 @@ async def agent_loop(server_address="localhost:8000", agent_name="student"):
                                     
                     # if no food or superfood is in sight, search algorithm
                     if not food_found:
+               
                         if isgoingdown(body[0], body, map_size):
                             counter_down_steps += 1
-                            get_current_position = False
+                            get_current_position = False # 
                             
                         if isgoingright(body[0], body, map_size):
                             counter_down_steps = 0
@@ -289,7 +298,6 @@ async def agent_loop(server_address="localhost:8000", agent_name="student"):
                              
                                    
                 # if the map is not traversable
-                
                 else:
                     
                     food_found = False
@@ -300,7 +308,8 @@ async def agent_loop(server_address="localhost:8000", agent_name="student"):
                                 
                                 # if food or superfood is in sight, chase algorithm
                                 if sight[x][y] == 2 or sight[x][y] == 3:
-                                    
+
+
                                     key = no_traverse_chase(map_size, body, int(x), int(y), map_walls)
                                     food_found = True
                                     break
