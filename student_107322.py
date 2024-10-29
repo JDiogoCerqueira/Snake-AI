@@ -3,7 +3,7 @@ import asyncio
 import getpass
 import json
 import os
-
+import time
 import pygame
 import websockets
 import collections
@@ -205,6 +205,8 @@ async def agent_loop(server_address="localhost:8000", agent_name="student"):
         search_target_position = ()
         previous_horizontal_direction = None
         previous_vertical_direction = None
+        
+        
 
         while True:
             try:
@@ -217,7 +219,7 @@ async def agent_loop(server_address="localhost:8000", agent_name="student"):
                 # Next lines are only for the Human Agent, the key values are nonetheless the correct ones!
                 
                 key = ""
-                
+                start = time.time()
                 #  state[size] = [ x, y ] (width - height, of the map)
                 #  state[map] = [x][y] = 1 (wall), 0 (empty) (map of the game, x corresponds to width/columns and y to height/rows) [y1, y2, y3, ... , yn] [y1, y2, y3, ... , yn] ... [y1, y2, y3, ... , yn]
                 #  state[body] = [ [ x,y ] , ... , [ x,y ] ] (positions of the body)
@@ -347,7 +349,10 @@ async def agent_loop(server_address="localhost:8000", agent_name="student"):
 
                 
                 await websocket.send(json.dumps({"cmd": "key", "key": key}))
-                
+                end = time.time()
+                print(end - start,"\n\n\n\n") 
+                x = state.get('score')
+                print(x)
                 #human start
                 for event in pygame.event.get():
                     if event.type == pygame.QUIT:
