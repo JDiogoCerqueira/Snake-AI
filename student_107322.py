@@ -136,7 +136,7 @@ def no_traverse_chase(map_size, body, foodx, foody, map_walls):
 
 
 
-def no_traverse_search(map_size, body, sight_range, sight, map_walls, counter_down_steps_no_traverse, current_direction, counter_up_steps_no_traverse):
+def no_traverse_search(map_size, body, sight_range, sight, map_walls, counter_down_steps_no_traverse, current_direction, counter_up_steps_no_traverse, previous_horizontal_direction = None, previous_vertical_direction = None):
     width, height = map_size
     head_x, head_y = body[0]
 
@@ -174,6 +174,7 @@ def no_traverse_search(map_size, body, sight_range, sight, map_walls, counter_do
     return "s" 
 
 
+
     
 
 
@@ -199,6 +200,8 @@ async def agent_loop(server_address="localhost:8000", agent_name="student"):
         counter_up_steps_no_traverse = 0
         current_position = ()
         search_target_position = ()
+        previous_horizontal_direction = None
+        previous_vertical_direction = None
 
         while True:
             try:
@@ -312,22 +315,26 @@ async def agent_loop(server_address="localhost:8000", agent_name="student"):
                                 counter_down_steps_no_traverse += 1
                                 counter_up_steps_no_traverse = 0
                                 current_direction = "s"
+                                previous_vertical_direction = "s"
                                 
                             if isgoingright(body[0], body, map_size):
                                 counter_down_steps_no_traverse = 0
                                 counter_up_steps_no_traverse = 0
                                 current_direction = "d"
+                                previous_horizontal_direction = "d"
                             
                             if isgoingleft(body[0], body, map_size):
                                 counter_down_steps_no_traverse = 0
                                 counter_up_steps_no_traverse = 0
                                 current_direction = "a"
+                                previous_horizontal_direction = "a"
                                 
                             if isgoingup(body[0], body, map_size):
                                 counter_down_steps_no_traverse = 0
                                 counter_up_steps_no_traverse +=1
                                 current_direction = "w"
-                            key = no_traverse_search(map_size, body, sight_range, sight, map_walls, counter_down_steps_no_traverse, current_direction, counter_up_steps_no_traverse)
+                                previous_vertical_direction = "w"
+                            key = no_traverse_search(map_size, body, sight_range, sight, map_walls, counter_down_steps_no_traverse, current_direction, counter_up_steps_no_traverse, previous_horizontal_direction, previous_vertical_direction)
 
                 
                 await websocket.send(json.dumps({"cmd": "key", "key": key}))
