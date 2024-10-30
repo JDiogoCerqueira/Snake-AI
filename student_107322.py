@@ -81,56 +81,71 @@ def traverse_chase(map_size, body, foodx, foody):
     return ""
 
 
+
+
+# The current traverse_search strategy has issues with handling body collisions effectively, particularly when moving
+# downward or rightward with body segments directly in front of the snake. For example, in cases
+# like the following layout:
+
+#            -------------------
+#            |                 |
+#            |                 |
+#            |                 |
+#             -----------------|-- (head)
+#                              |
+#                              |
+#                            (tail)  
+
 def traverse_search(map_size, body, sight_range, counter_down_steps, current_position, search_target_position):
     head_x, head_y = body[0]
-    
+    width, height = map_size
+
+    # Prioritize downward and rightward movement unless boundaries are reached or body collision is imminent.
     if isgoingleft(body[0], body, map_size):
-        next_y = (head_y + 1) 
-        next_y2 = (head_y - 1)
-        if (head_x, next_y) not in body:
+        next_y = (head_y + 1) % height
+        next_y2 = (head_y - 1) % height
+        if (head_x, next_y) not in body:  # Move down if clear
             return "s"
-        if (head_x, next_y2) not in body:
+        if (head_x, next_y2) not in body:  # Move up if clear
             return "w"
          
     if isgoingup(body[0], body, map_size):
-        next_x = (head_x + 1)
-        next_x2 = (head_x - 1) 
-        if (next_x, head_y) not in body:
+        next_x = (head_x + 1) % width
+        next_x2 = (head_x - 1) % width
+        if (next_x, head_y) not in body:  # Move right if clear
             return "d"
-        if (next_x2, head_y) not in body:
+        if (next_x2, head_y) not in body:  # Move left if clear
             return "a"
 
+    # Move towards search target if it's clear
     if head_x != search_target_position[0]:
-        next_x = (head_x + 1)
-        next_x2 = (head_x - 1)
-        if (next_x, head_y) not in body:  
-            return "d"
+        next_x = (head_x + 1) % width
+        next_x2 = (head_x - 1) % width
+        if (next_x, head_y) not in body:
+            return "d"  # Move right if clear
         if (next_x2, head_y) not in body:
-            return "a"
+            return "a"  # Move left if clear
 
+    # Move downward if we haven’t reached sight range limit, avoiding body collision
     if counter_down_steps < sight_range * 2:
-        next_y = (head_y + 1) 
-        next_y2 = (head_y - 1)
-        if (head_x, next_y) not in body:  
-            return "s"
+        next_y = (head_y + 1) % height
+        next_y2 = (head_y - 1) % height
+        if (head_x, next_y) not in body:
+            return "s"  # Move down if clear
         if (head_x, next_y2) not in body:
-            return "w"
-        
+            return "w"  # Move up if clear
 
-    next_x = (head_x + 1) 
-    next_x2 = (head_x - 1)
+    # Final fallback to continue right or left if clear
+    next_x = (head_x + 1) % width
+    next_x2 = (head_x - 1) % width
     if (next_x, head_y) not in body:
-        return "d"
+        return "d"  # Move right
     if (next_x2, head_y) not in body:
-        return "a"
+        return "a"  # Move left
 
+    # Default return if no moves are found
     return ""
 
-# this has a problem, when the fruit is in the other side of the map and traverse is off the snake cant cross the edges
-# so it has to go the long way through the map but,
-# if the snake is going straight against the wall and the fuit is in the exact row (or column) but on the other side,
-# the command sent is to go straight back, obviously making the snake hit its own body.
-# if for example the head is in [2,3] and the body  [1,3] and it is going right, it cant send "a"
 
 def no_traverse_chase(map_size, body, foodx, foody, map_walls):
     head = tuple(body[0])
