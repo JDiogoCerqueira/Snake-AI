@@ -203,7 +203,7 @@ def no_traverse_search(map_size, body, sight_range, sight, map_walls, counter_do
                 visited.add((nx, ny))
 
     # Default to down if no other path is found
-    return "s"
+    return ""
 
 
 
