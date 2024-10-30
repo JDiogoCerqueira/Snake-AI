@@ -74,31 +74,46 @@ def traverse_chase(map_size, body, foodx, foody):
 
 def traverse_search(map_size, body, sight_range, counter_down_steps, current_position, search_target_position):
     head_x, head_y = body[0]
-    width, height = map_size
     
     if isgoingleft(body[0], body, map_size):
-        next_y = (head_y + 1) % height
+        next_y = (head_y + 1) 
+        next_y2 = (head_y - 1)
         if (head_x, next_y) not in body:
             return "s"
+        if (head_x, next_y2) not in body:
+            return "w"
          
     if isgoingup(body[0], body, map_size):
-        next_x = (head_x + 1) % width
+        next_x = (head_x + 1)
+        next_x2 = (head_x - 1) 
         if (next_x, head_y) not in body:
             return "d"
+        if (next_x2, head_y) not in body:
+            return "a"
 
     if head_x != search_target_position[0]:
-        next_x = (head_x + 1) % width
+        next_x = (head_x + 1)
+        next_x2 = (head_x - 1)
         if (next_x, head_y) not in body:  
             return "d"
+        if (next_x2, head_y) not in body:
+            return "a"
 
     if counter_down_steps < sight_range * 2:
-        next_y = (head_y + 1) % height
+        next_y = (head_y + 1) 
+        next_y2 = (head_y - 1)
         if (head_x, next_y) not in body:  
             return "s"
+        if (head_x, next_y2) not in body:
+            return "w"
+        
 
-    next_x = (head_x + 1) % width
+    next_x = (head_x + 1) 
+    next_x2 = (head_x - 1)
     if (next_x, head_y) not in body:
         return "d"
+    if (next_x2, head_y) not in body:
+        return "a"
 
     return ""
 
@@ -138,92 +153,57 @@ def no_traverse_chase(map_size, body, foodx, foody, map_walls):
 
 
 
+def opposite(direction):
+    return {"w": "s", "s": "w", "a": "d", "d": "a"}[direction]
 
-def no_traverse_search(map_size, body, sight_range, sight, map_walls, counter_down_steps_no_traverse, current_direction, counter_up_steps_no_traverse, previous_horizontal_direction = None, previous_vertical_direction = None):
-    width, height = map_size
+
+def no_traverse_search(map_size, body, sight_range, sight, map_walls, counter_down_steps, current_direction):
     head_x, head_y = body[0]
+    width, height = map_size
 
+    # Define movement directions with deltas
+    directions = {
+        "w": (0, -1),  # Up
+        "s": (0, 1),   # Down
+        "a": (-1, 0),  # Left
+        "d": (1, 0)    # Right
+    }
+    
+    # Prioritize directions with adaptive logic based on current position
     if current_direction == "s":
-        if head_y + 1 < height and (head_x, head_y + 1) not in body and (head_x, head_y + 1) not in map_walls:
-            return "s"
-        else:
-            if head_y >= height - 1 and (head_x-1, head_y) not in map_walls and (head_x-1, head_y) not in body:
-                if previous_horizontal_direction == "d":
-                    return "a"
-                else:
-                    return "d"
-            elif head_y >= height - 1 and (head_x+1, head_y) not in map_walls and (head_x+1, head_y) not in body:
-                if previous_horizontal_direction == "a":
-                    return "d"
-                else:
-                    return "a"
-            elif (head_x-1 , head_y) not in map_walls and previous_horizontal_direction == "d" and (head_x-1, head_y) not in body:
-                    return "a"
-            elif (head_x+1 , head_y) not in map_walls and previous_horizontal_direction == "a" and (head_x+1, head_y) not in body:
-                    return "d"
-
+        direction_priority = ["s", "d", "a", "w"] if head_y < height - 2 else ["d", "s", "a", "w"]
     elif current_direction == "w":
-        if head_y - 1 >= 0 and (head_x, head_y - 1) not in body and (head_x, head_y - 1) not in map_walls:
-            return "w" 
-        else:
-            if head_y == 0 and (head_x-1, head_y) not in map_walls and (head_x-1, head_y) not in body:
-                if previous_horizontal_direction == "d": 
-                    return "a" 
-                else:
-                    return "d"
-                
-            elif head_y == 0 and (head_x+1, head_y) not in map_walls and (head_x+1, head_y) not in body:
-                if previous_horizontal_direction == "a":
-                    return "d"
-                else:
-                    return "a"
-                
-            elif (head_x-1 , head_y) not in map_walls and previous_horizontal_direction == "d" and (head_x-1, head_y) not in body:
-                return "a"
-            elif (head_x+1 , head_y) not in map_walls and previous_horizontal_direction == "a" and (head_x+1, head_y) not in body:
-                return "d"
-
+        direction_priority = ["w", "d", "a", "s"] if head_y > 1 else ["d", "w", "s", "a"]
     elif current_direction == "d":
-        if head_x + 1 < width and (head_x + 1, head_y) not in body and (head_x + 1, head_y) not in map_walls:
-            return "d" 
-        else:
-            if head_x >= width - 1 and (head_x, head_y-1) not in map_walls and (head_x, head_y-1) not in body:
-                if previous_vertical_direction == "s":
-                    return "w"
-                else:
-                    return "s"
-            elif head_x >= width - 1 and (head_x, head_y+1) not in map_walls and (head_x, head_y+1) not in body:
-                if previous_vertical_direction == "w":
-                    return "s"
-                else:
-                    return "w" 
-            elif (head_x, head_y-1) not in map_walls and previous_vertical_direction == "s" and (head_x, head_y-1) not in body:
-                return "w"
-            elif (head_x, head_y+1) not in map_walls and previous_vertical_direction == "w" and (head_x, head_y+1) not in body:
-                return "s"
-            
-          
-    elif current_direction == "a":
-        if head_x - 1 >= 0 and (head_x - 1, head_y) not in body and (head_x - 1, head_y) not in map_walls:
-            return "a"  
-        else:
-            if head_x == 0 and (head_x, head_y-1) not in map_walls and (head_x, head_y-1) not in body:
-                if previous_vertical_direction == "s":
-                    return "w"
-                else:
-                    return "s"
-            elif head_x == 0 and (head_x, head_y+1) not in map_walls and (head_x, head_y+1) not in body:
-                if previous_vertical_direction == "w":
-                    return "s"
-                else:
-                    return "w"
-            elif (head_x, head_y-1) not in map_walls and previous_vertical_direction == "s" and (head_x, head_y-1) not in body:
-                return "w"
-            elif (head_x, head_y+1) not in map_walls and previous_vertical_direction == "w" and (head_x, head_y+1) not in body:
-                return "s"
-            
+        direction_priority = ["d", "s", "w", "a"] if head_x < width - 2 else ["s", "d", "w", "a"]
+    else:  # current_direction == "a"
+        direction_priority = ["a", "s", "w", "d"] if head_x > 1 else ["s", "a", "w", "d"]
 
-    return "" 
+    # BFS queue to explore the map, with (x, y) and direction taken
+    queue = collections.deque([(head_x, head_y, current_direction)])
+    visited = set([(head_x, head_y)])
+
+    while queue:
+        x, y, direction = queue.popleft()
+
+        # Check each direction in the priority order
+        for next_direction in direction_priority:
+            dx, dy = directions[next_direction]
+            nx, ny = x + dx, y + dy
+
+            # Check for boundaries and obstacles
+            if 0 <= nx < width and 0 <= ny < height and (nx, ny) not in visited:
+                if (nx, ny) not in body and (nx, ny) not in map_walls:
+                    # Ensure we don’t backtrack into our own body directly
+                    if next_direction != opposite(direction):
+                        return next_direction
+
+                # Add to queue for further exploration if not an immediate option
+                queue.append((nx, ny, next_direction))
+                visited.add((nx, ny))
+
+    # Default to down if no other path is found
+    return "s"
 
 
 
@@ -318,6 +298,8 @@ async def agent_loop(server_address="localhost:8000", agent_name="student"):
                                 # if food or superfood is in sight, chase algorithm
                                 if sight[x][y] == 2 or sight[x][y] == 3:
                                     
+                                    if body[0] == [int(x), int(y)]:
+                                        continue
                                     key = traverse_chase(map_size, body, int(x), int(y))
                                     food_found = True
                                     break
@@ -376,8 +358,9 @@ async def agent_loop(server_address="localhost:8000", agent_name="student"):
                                 
                                 # if food or superfood is in sight, chase algorithm
                                 if sight[x][y] == 2 or sight[x][y] == 3:
-
-
+                                    
+                                    if body[0] == [int(x), int(y)]:
+                                        continue
                                     key = no_traverse_chase(map_size, body, int(x), int(y), map_walls)
                                     food_found = True
                                     break
@@ -411,7 +394,7 @@ async def agent_loop(server_address="localhost:8000", agent_name="student"):
                                 counter_up_steps_no_traverse +=1
                                 current_direction = "w"
                                 previous_vertical_direction = "w"
-                            key = no_traverse_search(map_size, body, sight_range, sight, map_walls, counter_down_steps_no_traverse, current_direction, counter_up_steps_no_traverse, previous_horizontal_direction, previous_vertical_direction)
+                            key = no_traverse_search(map_size, body, sight_range, sight, map_walls, counter_down_steps, current_direction)
 
                 
                 await websocket.send(json.dumps({"cmd": "key", "key": key}))
