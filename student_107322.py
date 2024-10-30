@@ -304,7 +304,7 @@ async def agent_loop(server_address="localhost:8000", agent_name="student"):
                 
                 # get the sight of the snake
                 sight = state.get('sight')
-                print(map_walls) 
+                
                 # if the map is traversable
                 if traverse:
                     
