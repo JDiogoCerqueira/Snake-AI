@@ -102,11 +102,11 @@ def traverse_search(map_size, body, sight_range, counter_down_steps, current_pos
 
     return ""
 
-#this has a problem, when the fruit is in the other side of the map and traverse is off the snake cant cross the edges
+# this has a problem, when the fruit is in the other side of the map and traverse is off the snake cant cross the edges
 # so it has to go the long way through the map but,
 # if the snake is going straight against the wall and the fuit is in the exact row (or column) but on the other side,
 # the command sent is to go straight back, obviously making the snake hit its own body.
-#if for example the head is in [2,3] and the body  [1,3] and it is going right, it cant send "a"
+# if for example the head is in [2,3] and the body  [1,3] and it is going right, it cant send "a"
 def no_traverse_chase(map_size, body, foodx, foody, map_walls):
     head = tuple(body[0])
     target_position = (foodx, foody)
@@ -121,7 +121,7 @@ def no_traverse_chase(map_size, body, foodx, foody, map_walls):
 
         if (x, y) == target_position:
             if path:
-                return path[0]
+                return path[0] if path else ""
 
 
         for direction, (dx, dy) in zip(["w", "s", "a", "d"], [(0, -1), (0, 1), (-1, 0), (1, 0)]):
@@ -147,41 +147,86 @@ def no_traverse_search(map_size, body, sight_range, sight, map_walls, counter_do
         if head_y + 1 < height and (head_x, head_y + 1) not in body and (head_x, head_y + 1) not in map_walls:
             return "s"
         else:
-            if head_y >= height - 1:
-                return "a"
-            return "d"
+            if head_y >= height - 1 and (head_x-1, head_y) not in map_walls and (head_x-1, head_y) not in body:
+                if previous_horizontal_direction == "d":
+                    return "a"
+                else:
+                    return "d"
+            elif head_y >= height - 1 and (head_x+1, head_y) not in map_walls and (head_x+1, head_y) not in body:
+                if previous_horizontal_direction == "a":
+                    return "d"
+                else:
+                    return "a"
+            elif (head_x-1 , head_y) not in map_walls and previous_horizontal_direction == "d" and (head_x-1, head_y) not in body:
+                    return "a"
+            elif (head_x+1 , head_y) not in map_walls and previous_horizontal_direction == "a" and (head_x+1, head_y) not in body:
+                    return "d"
 
     elif current_direction == "w":
         if head_y - 1 >= 0 and (head_x, head_y - 1) not in body and (head_x, head_y - 1) not in map_walls:
             return "w" 
         else:
-            return "d" 
+            if head_y == 0 and (head_x-1, head_y) not in map_walls and (head_x-1, head_y) not in body:
+                if previous_horizontal_direction == "d": 
+                    return "a" 
+                else:
+                    return "d"
+                
+            elif head_y == 0 and (head_x+1, head_y) not in map_walls and (head_x+1, head_y) not in body:
+                if previous_horizontal_direction == "a":
+                    return "d"
+                else:
+                    return "a"
+                
+            elif (head_x-1 , head_y) not in map_walls and previous_horizontal_direction == "d" and (head_x-1, head_y) not in body:
+                return "a"
+            elif (head_x+1 , head_y) not in map_walls and previous_horizontal_direction == "a" and (head_x+1, head_y) not in body:
+                return "d"
 
     elif current_direction == "d":
         if head_x + 1 < width and (head_x + 1, head_y) not in body and (head_x + 1, head_y) not in map_walls:
             return "d" 
         else:
+            if head_x >= width - 1 and (head_x, head_y-1) not in map_walls and (head_x, head_y-1) not in body:
+                if previous_vertical_direction == "s":
+                    return "w"
+                else:
+                    return "s"
+            elif head_x >= width - 1 and (head_x, head_y+1) not in map_walls and (head_x, head_y+1) not in body:
+                if previous_vertical_direction == "w":
+                    return "s"
+                else:
+                    return "w" 
+            elif (head_x, head_y-1) not in map_walls and previous_vertical_direction == "s" and (head_x, head_y-1) not in body:
+                return "w"
+            elif (head_x, head_y+1) not in map_walls and previous_vertical_direction == "w" and (head_x, head_y+1) not in body:
+                return "s"
+            
           
-            return "s"  
-
     elif current_direction == "a":
         if head_x - 1 >= 0 and (head_x - 1, head_y) not in body and (head_x - 1, head_y) not in map_walls:
             return "a"  
         else:
+            if head_x == 0 and (head_x, head_y-1) not in map_walls and (head_x, head_y-1) not in body:
+                if previous_vertical_direction == "s":
+                    return "w"
+                else:
+                    return "s"
+            elif head_x == 0 and (head_x, head_y+1) not in map_walls and (head_x, head_y+1) not in body:
+                if previous_vertical_direction == "w":
+                    return "s"
+                else:
+                    return "w"
+            elif (head_x, head_y-1) not in map_walls and previous_vertical_direction == "s" and (head_x, head_y-1) not in body:
+                return "w"
+            elif (head_x, head_y+1) not in map_walls and previous_vertical_direction == "w" and (head_x, head_y+1) not in body:
+                return "s"
             
-            return "s" 
 
-    if head_y >= height - 1:
-        return "a"
-
-    return "s" 
+    return "" 
 
 
 
-    
-
-
-   
 async def agent_loop(server_address="localhost:8000", agent_name="student"):
     """Example client loop."""
     async with websockets.connect(f"ws://{server_address}/player") as websocket:
@@ -193,8 +238,6 @@ async def agent_loop(server_address="localhost:8000", agent_name="student"):
         SPRITES = pygame.image.load("data/pad.png").convert_alpha()
         SCREEN.blit(SPRITES, (0, 0))
         
-        get_map_size = False
-        get_map_walls = False
         map_size = []
         map_walls = []
         get_current_position = False
@@ -219,7 +262,12 @@ async def agent_loop(server_address="localhost:8000", agent_name="student"):
                 # Next lines are only for the Human Agent, the key values are nonetheless the correct ones!
                 
                 key = ""
+                
+                
                 start = time.time()
+                
+                
+                
                 #  state[size] = [ x, y ] (width - height, of the map)
                 #  state[map] = [x][y] = 1 (wall), 0 (empty) (map of the game, x corresponds to width/columns and y to height/rows) [y1, y2, y3, ... , yn] [y1, y2, y3, ... , yn] ... [y1, y2, y3, ... , yn]
                 #  state[body] = [ [ x,y ] , ... , [ x,y ] ] (positions of the body)
@@ -233,21 +281,18 @@ async def agent_loop(server_address="localhost:8000", agent_name="student"):
                 map_size_state = state.get('size')
                 
                 # get the size of the map, should only be done once
-                if (not get_map_size) and map_size_state:
+                if map_size_state:
                     map_size = map_size_state
-                    get_map_size = True
                 
                 # get the walls of the map
                 map_state = state.get('map')                
-                if map_state and not get_map_walls:
+                if map_state:
 
                     for x in range(len(map_state)):  
                         for y in range(len(map_state[x])): 
                             if map_state[x][y] == 1: 
                                 map_walls.append((x, y))  
 
-                    get_map_walls = True
-                
                 # get all info about snake body
                 body = state.get('body')
                 
@@ -259,7 +304,7 @@ async def agent_loop(server_address="localhost:8000", agent_name="student"):
                 
                 # get the sight of the snake
                 sight = state.get('sight')
-                
+                print(map_walls) 
                 # if the map is traversable
                 if traverse:
                     
@@ -282,18 +327,39 @@ async def agent_loop(server_address="localhost:8000", agent_name="student"):
                                     
                     # if no food or superfood is in sight, search algorithm
                     if not food_found:
-               
-                        if isgoingdown(body[0], body, map_size):
-                            counter_down_steps += 1
-                            get_current_position = False # 
-                            
-                        if isgoingright(body[0], body, map_size):
-                            counter_down_steps = 0
-                            if not get_current_position:
-                                current_position = body[0]
-                                search_target_position = wrap_around(current_position[0] + map_size[0] - 1, current_position[1], map_size[0], map_size[1])
-                                get_current_position = True
                         
+                        if body:
+                            if isgoingdown(body[0], body, map_size):
+                                counter_down_steps_no_traverse += 1
+                                counter_up_steps_no_traverse = 0
+                                current_direction = "s"
+                                previous_vertical_direction = "s"
+                                counter_down_steps += 1
+                                get_current_position = False
+                                
+                            if isgoingright(body[0], body, map_size):
+                                counter_down_steps_no_traverse = 0
+                                counter_up_steps_no_traverse = 0
+                                current_direction = "d"
+                                previous_horizontal_direction = "d"
+                                counter_down_steps = 0
+                                if not get_current_position:
+                                    current_position = body[0]
+                                    search_target_position = wrap_around(current_position[0] + map_size[0] - 1, current_position[1], map_size[0], map_size[1])
+                                    get_current_position = True
+                            
+                            if isgoingleft(body[0], body, map_size):
+                                counter_down_steps_no_traverse = 0
+                                counter_up_steps_no_traverse = 0
+                                current_direction = "a"
+                                previous_horizontal_direction = "a"
+                                
+                            if isgoingup(body[0], body, map_size):
+                                counter_down_steps_no_traverse = 0
+                                counter_up_steps_no_traverse +=1
+                                current_direction = "w"
+                                previous_vertical_direction = "w"
+               
                         key = traverse_search(map_size, body, sight_range, counter_down_steps, current_position, search_target_position)
                                     
                                     
@@ -349,10 +415,17 @@ async def agent_loop(server_address="localhost:8000", agent_name="student"):
 
                 
                 await websocket.send(json.dumps({"cmd": "key", "key": key}))
+                
+                
+                
                 end = time.time()
                 print(end - start,"\n\n\n\n") 
-                x = state.get('score')
-                print(x)
+                
+                
+                
+                print(state.get('score'))
+                
+                
                 #human start
                 for event in pygame.event.get():
                     if event.type == pygame.QUIT:
