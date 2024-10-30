@@ -264,7 +264,7 @@ async def agent_loop(server_address="localhost:8000", agent_name="student"):
         counter_down_steps_no_traverse = 0
         counter_up_steps_no_traverse = 0
         current_position = ()
-        search_target_position = ()
+        search_target_position = (0,0)
         previous_horizontal_direction = None
         previous_vertical_direction = None
         
