@@ -122,40 +122,49 @@ def traverse_search(map_size, body, sight_range, counter_down_steps, current_pos
 # if the snake is going straight against the wall and the fuit is in the exact row (or column) but on the other side,
 # the command sent is to go straight back, obviously making the snake hit its own body.
 # if for example the head is in [2,3] and the body  [1,3] and it is going right, it cant send "a"
+
 def no_traverse_chase(map_size, body, foodx, foody, map_walls):
     head = tuple(body[0])
     target_position = (foodx, foody)
     width, height = map_size
 
+    # Queue for BFS with initial state
     queue = collections.deque([(head, [])])
     visited = set([head])
-
+    
+    # Body set for quick lookup and to keep track of future snake positions
+    body_set = set(tuple(segment) for segment in body)
     while queue:
         (x, y), path = queue.popleft()
 
-
+        # If the target position is reached, return the first step in the path
         if (x, y) == target_position:
-            if path:
-                return path[0] if path else ""
+            return path[0] if path else ""
 
-
+        # Explore each possible direction
         for direction, (dx, dy) in zip(["w", "s", "a", "d"], [(0, -1), (0, 1), (-1, 0), (1, 0)]):
             nx, ny = x + dx, y + dy
 
-
+            # Check map boundaries
             if 0 <= nx < width and 0 <= ny < height:
+                new_position = (nx, ny)
 
-                if (nx, ny) not in visited and (nx, ny) not in body and (nx, ny) not in map_walls:
-                    visited.add((nx, ny))
-                    queue.append(((nx, ny), path + [direction]))
+                # Avoid revisiting positions or colliding with body or walls
+                if new_position not in visited and new_position not in body_set and new_position not in map_walls:
+                    # Add the position to visited and queue it for further exploration
+                    visited.add(new_position)
+                    queue.append((new_position, path + [direction]))
+
+                    # Update body set for the next round to predict future collisions
+                    body_set.add(new_position)
 
     return ""
 
 
 
 def opposite(direction):
-    return {"w": "s", "s": "w", "a": "d", "d": "a"}[direction]
-
+    opposites = {"w": "s", "s": "w", "a": "d", "d": "a"}
+    return opposites[direction]
 
 def no_traverse_search(map_size, body, sight_range, sight, map_walls, counter_down_steps, current_direction):
     head_x, head_y = body[0]
@@ -168,41 +177,41 @@ def no_traverse_search(map_size, body, sight_range, sight, map_walls, counter_do
         "a": (-1, 0),  # Left
         "d": (1, 0)    # Right
     }
-    
-    # Prioritize directions with adaptive logic based on current position
-    if current_direction == "s":
-        direction_priority = ["s", "d", "a", "w"] if head_y < height - 2 else ["d", "s", "a", "w"]
-    elif current_direction == "w":
-        direction_priority = ["w", "d", "a", "s"] if head_y > 1 else ["d", "w", "s", "a"]
-    elif current_direction == "d":
-        direction_priority = ["d", "s", "w", "a"] if head_x < width - 2 else ["s", "d", "w", "a"]
-    else:  # current_direction == "a"
-        direction_priority = ["a", "s", "w", "d"] if head_x > 1 else ["s", "a", "w", "d"]
 
-    # BFS queue to explore the map, with (x, y) and direction taken
+    # Set adaptive priorities based on current position and direction
+    if current_direction == "s":
+        direction_priority = ["s", "d", "a", "w"] if head_y < height - 2 else ["d", "a", "w", "s"]
+    elif current_direction == "w":
+        direction_priority = ["w", "d", "a", "s"] if head_y > 1 else ["d", "a", "w", "s"]
+    elif current_direction == "d":
+        direction_priority = ["d", "s", "w", "a"] if head_x < width - 2 else ["s", "w", "a", "d"]
+    else:  # current_direction == "a"
+        direction_priority = ["a", "s", "w", "d"] if head_x > 1 else ["s", "w", "a", "d"]
+
+    # BFS queue to explore the map
     queue = collections.deque([(head_x, head_y, current_direction)])
     visited = set([(head_x, head_y)])
 
     while queue:
         x, y, direction = queue.popleft()
 
-        # Check each direction in the priority order
         for next_direction in direction_priority:
             dx, dy = directions[next_direction]
             nx, ny = x + dx, y + dy
 
-            # Check for boundaries and obstacles
-            if 0 <= nx < width and 0 <= ny < height and (nx, ny) not in visited:
-                if (nx, ny) not in body and (nx, ny) not in map_walls:
-                    # Ensure we don’t backtrack into our own body directly
-                    if next_direction != opposite(direction):
-                        return next_direction
+            # Wrap around boundaries
+            if nx < 0 or nx >= width or ny < 0 or ny >= height:
+                continue
 
-                # Add to queue for further exploration if not an immediate option
+            # Check for boundaries, obstacles, and immediate reversal
+            if (nx, ny) not in visited and (nx, ny) not in body and (nx, ny) not in map_walls:
+                if next_direction != opposite(direction):
+                    return next_direction  # Return first valid non-reversing direction
+
+                # Add safe moves to the queue for further exploration
                 queue.append((nx, ny, next_direction))
                 visited.add((nx, ny))
 
-    # Default to down if no other path is found
     return ""
 
 
