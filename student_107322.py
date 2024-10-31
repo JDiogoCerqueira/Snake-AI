@@ -80,70 +80,67 @@ def traverse_chase(map_size, body, foodx, foody):
     # Return an empty string if no path is found
     return ""
 
-
-
-
-# The current traverse_search strategy has issues with handling body collisions effectively, particularly when moving
-# downward or rightward with body segments directly in front of the snake. For example, in cases
-# like the following layout:
-
-#            -------------------
-#            |                 |
-#            |                 |
-#            |                 |
-#             -----------------|-- (head)
-#                              |
-#                              |
-#                            (tail)  
-
-def traverse_search(map_size, body, sight_range, counter_down_steps, current_position, search_target_position):
+def traverse_search(map_size, body, sight_range, counter_down_steps, current_position, search_target_position, current_direction):
     head_x, head_y = body[0]
     width, height = map_size
+    print(current_direction)
 
-    # Prioritize downward and rightward movement unless boundaries are reached or body collision is imminent.
-    if isgoingleft(body[0], body, map_size):
+    if current_direction == "a":
         next_y = (head_y + 1) % height
         next_y2 = (head_y - 1) % height
-        if (head_x, next_y) not in body:  # Move down if clear
+        if (head_x, next_y) not in body:  
             return "s"
-        if (head_x, next_y2) not in body:  # Move up if clear
+        if (head_x, next_y2) not in body:  
             return "w"
          
-    if isgoingup(body[0], body, map_size):
+    if current_direction == "w":
         next_x = (head_x + 1) % width
         next_x2 = (head_x - 1) % width
-        if (next_x, head_y) not in body:  # Move right if clear
+        if (next_x, head_y) not in body: 
             return "d"
-        if (next_x2, head_y) not in body:  # Move left if clear
+        if (next_x2, head_y) not in body:  
             return "a"
 
-    # Move towards search target if it's clear
     if head_x != search_target_position[0]:
         next_x = (head_x + 1) % width
+        next_x_2 = (head_x + 2) % width
+        next_x_3 = (head_x + 3) % width
+        next_x_4 = (head_x + 4) % width
         next_x2 = (head_x - 1) % width
-        if (next_x, head_y) not in body:
-            return "d"  # Move right if clear
+        next_y = (head_y + 1) % height
+        if ((next_x, head_y) not in body) and ((next_x,next_y) not in body) and ((next_x_2, head_y) not in body) and ((next_x_3, head_y) not in body) and ((next_x_4, head_y) not in body):
+            return "d"  
         if (next_x2, head_y) not in body:
-            return "a"  # Move left if clear
+            return "a"  
+        
+    elif current_direction == "d":
+        next_y = (head_y + 1) % height
+        next_y2 = (head_y - 1) % height
+        if (head_x, next_y) not in body:
+            return "s"
+        if (head_x, next_y2) not in body:
+            return "w"
 
-    # Move downward if we haven’t reached sight range limit, avoiding body collision
     if counter_down_steps < sight_range * 2:
         next_y = (head_y + 1) % height
         next_y2 = (head_y - 1) % height
         if (head_x, next_y) not in body:
-            return "s"  # Move down if clear
+            return "s"  
         if (head_x, next_y2) not in body:
-            return "w"  # Move up if clear
+            return "w"  
+        
+    elif current_direction == "s":
+        next_x = (head_x + 1) % width
+        next_x_2 = (head_x + 2) % width
+        next_x_3 = (head_x + 3) % width
+        next_x_4 = (head_x + 4) % width
+        next_x2 = (head_x - 1) % width
+        next_y = (head_y + 1) % height
+        if ((next_x, head_y) not in body) and ((next_x,next_y) not in body) and ((next_x_2, head_y) not in body) and ((next_x_3, head_y) not in body) and ((next_x_4, head_y) not in body):
+            return "d"
+        if (next_x2, head_y) not in body:
+            return "a"
 
-    # Final fallback to continue right or left if clear
-    next_x = (head_x + 1) % width
-    next_x2 = (head_x - 1) % width
-    if (next_x, head_y) not in body:
-        return "d"  # Move right
-    if (next_x2, head_y) not in body:
-        return "a"  # Move left
-
-    # Default return if no moves are found
     return ""
 
 
@@ -267,6 +264,7 @@ async def agent_loop(server_address="localhost:8000", agent_name="student"):
         search_target_position = (0,0)
         previous_horizontal_direction = None
         previous_vertical_direction = None
+        current_direction = "d"
         
         
 
@@ -335,7 +333,7 @@ async def agent_loop(server_address="localhost:8000", agent_name="student"):
                             for y in sight[x]:
                                 
                                 # if food or superfood is in sight, chase algorithm
-                                if sight[x][y] == 2 or sight[x][y] == 3:
+                                if sight[x][y] == 2: 
                                     
                                     if body[0] == [int(x), int(y)]:
                                         continue
@@ -381,10 +379,8 @@ async def agent_loop(server_address="localhost:8000", agent_name="student"):
                                 current_direction = "w"
                                 previous_vertical_direction = "w"
                
-                        key = traverse_search(map_size, body, sight_range, counter_down_steps, current_position, search_target_position)
+                        key = traverse_search(map_size, body, sight_range, counter_down_steps, current_position, search_target_position, current_direction)
                                     
-                                    
-                             
                                    
                 # if the map is not traversable
                 else:
@@ -435,18 +431,16 @@ async def agent_loop(server_address="localhost:8000", agent_name="student"):
                                 previous_vertical_direction = "w"
                             key = no_traverse_search(map_size, body, sight_range, sight, map_walls, counter_down_steps, current_direction)
 
-                
                 await websocket.send(json.dumps({"cmd": "key", "key": key}))
                 
                 
                 
                 end = time.time()
-                print(end - start,"\n\n\n\n") 
+                print(end - start,"\n\n\n") 
                 
                 
                 
                 print(state.get('score'))
-                
                 
                 #human start
                 for event in pygame.event.get():
