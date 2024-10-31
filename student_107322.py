@@ -12,10 +12,38 @@ pygame.init()
 program_icon = pygame.image.load("data/icon2.png")
 pygame.display.set_icon(program_icon)
 
+def print_map_console(map_size, body, map_walls, sight):
+    width, height = map_size
+    map_representation = [["." for _ in range(width)] for _ in range(height)]
+    
+    # Add walls to the map
+    for (wall_x, wall_y) in map_walls:
+        map_representation[wall_y][wall_x] = "#"
+    
+    # Add the body of the snake to the map
+    for i, (body_x, body_y) in enumerate(body):
+        if i == 0:
+            map_representation[body_y][body_x] = "H"  # Head of the snake
+        else:
+            map_representation[body_y][body_x] = "O"  # Body of the snake
+    
+    # Add fruits from sight to the map
+    for x_str, y_dict in sight.items():
+        x = int(x_str)
+        for y_str, value in y_dict.items():
+            y = int(y_str)
+            if value == 2:  # Only add fruits (value == 2)
+                map_representation[y][x] = "F"
+            elif value == 3: # Only add superfruits (value == 3)
+                map_representation[y][x] = "S"
+
+    # Print each row of the map
+    for row in map_representation:
+        print(" ".join(row))
+    print("\n" + "-" * (2 * width))  # Divider for readability
 
 def wrap_around(x, y, width, height):
     return x % width, y % height
-
 
 def body_parts_are_separated(head, body, map_size):
     width, height = map_size
@@ -83,7 +111,6 @@ def traverse_chase(map_size, body, foodx, foody):
 def traverse_search(map_size, body, sight_range, counter_down_steps, current_position, search_target_position, current_direction):
     head_x, head_y = body[0]
     width, height = map_size
-    print(current_direction)
 
     if current_direction == "a":
         next_y = (head_y + 1) % height
@@ -396,7 +423,12 @@ async def agent_loop(server_address="localhost:8000", agent_name="student"):
                                     
                                     if body[0] == [int(x), int(y)]:
                                         continue
-                                    key = no_traverse_chase(map_size, body, int(x), int(y), map_walls)
+                                    
+                                    if (body[0][0] - int(x) > map_size[0] // 2) or (body[0][1] - int(y) > map_size[1] // 2) or (body[0][0] - int(x) < -map_size[0] // 2) or (body[0][1] - int(y) < -map_size[1] // 2):
+                                        continue
+                                    else:
+                                        key = no_traverse_chase(map_size, body, int(x), int(y), map_walls)
+                                        
                                     food_found = True
                                     break
                                 
@@ -436,11 +468,19 @@ async def agent_loop(server_address="localhost:8000", agent_name="student"):
                 
                 
                 end = time.time()
-                print(end - start,"\n\n\n") 
                 
+                print("time = " ,end - start,"\n\n\n") 
                 
+                print("score = ",state.get('score'))
                 
-                print(state.get('score'))
+                print("traverse = ",traverse)
+                print("current_direction = ", current_direction)
+                
+                if body is not None and map_walls is not None:
+                    print_map_console(map_size, body, map_walls, sight)
+                else:
+                    print("Body or map walls are not defined yet.")
+
                 
                 #human start
                 for event in pygame.event.get():
