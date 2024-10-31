@@ -214,7 +214,7 @@ def opposite(direction):
     opposites = {"w": "s", "s": "w", "a": "d", "d": "a"}
     return opposites[direction]
 
-def no_traverse_search(map_size, body, sight_range, sight, map_walls, counter_down_steps, current_direction):
+def no_traverse_search(map_size, body, sight_range, sight, map_walls, counter_down_steps, current_direction, previous_vertical_direction, previous_horizontal_direction):
     head_x, head_y = body[0]
     width, height = map_size
 
@@ -226,48 +226,56 @@ def no_traverse_search(map_size, body, sight_range, sight, map_walls, counter_do
         "d": (1, 0)    # Right
     }
 
-    # Set adaptive priorities based on current direction
-    if current_direction == "s":
+    # Set adaptive priorities based on the current and previous directions
+    if current_direction == "s" and previous_horizontal_direction == "d":
         direction_priority = ["s", "d", "a", "w"]
-    elif current_direction == "w":
+    elif current_direction == "s" and previous_horizontal_direction == "a":
+        direction_priority = ["s", "a", "d", "w"]
+    elif current_direction == "w" and previous_horizontal_direction == "d":
         direction_priority = ["w", "d", "a", "s"]
-    elif current_direction == "d":
+    elif current_direction == "w" and previous_horizontal_direction == "a":
+        direction_priority = ["w", "a", "d", "s"]
+    elif current_direction == "d" and previous_vertical_direction == "s":
         direction_priority = ["d", "s", "w", "a"]
-    else:  # current_direction == "a"
+    elif current_direction == "d" and previous_vertical_direction == "w":
+        direction_priority = ["d", "w", "s", "a"]
+    elif current_direction == "a" and previous_vertical_direction == "s":
         direction_priority = ["a", "s", "w", "d"]
+    elif current_direction == "a" and previous_vertical_direction == "w":
+        direction_priority = ["a", "w", "s", "d"]
 
-    # Convert body parts to a set of tuples for efficient collision checking
+    # Convert body parts and walls to sets for efficient collision checking
     body_set = set(tuple(segment) for segment in body)
+    wall_set = set(map_walls)
 
-    # Queue for BFS with state (x, y, direction taken, path taken)
-    queue = collections.deque([(head_x, head_y, current_direction, [])])
+    # BFS queue with state (x, y, direction, path taken, depth)
+    queue = collections.deque([(head_x, head_y, current_direction, [], 0)])
     visited = set([(head_x, head_y)])
 
     while queue:
-        x, y, direction, path = queue.popleft()
+        x, y, direction, path, depth = queue.popleft()
 
-        # Check each direction in priority order
+        # Stop at depth 10 and check for a valid path of at least 3 moves
+        if depth >= 9 and path:
+            return path[0]  # Return the initial move if it allows safe navigation for 9+ moves
+
+        # Explore each direction in priority order
         for next_direction in direction_priority:
             dx, dy = directions[next_direction]
             nx, ny = x + dx, y + dy
 
-            # Skip invalid moves out of bounds
-            if nx < 0 or nx >= width or ny < 0 or ny >= height:
+            # Skip invalid moves that go out of bounds
+            if not (0 <= nx < width and 0 <= ny < height):
                 continue
 
-            # Check for obstacles and avoid reversing into own body
+            # Avoid body or wall collisions and ensure no immediate reversal
             new_position = (nx, ny)
-            if new_position not in body_set and new_position not in map_walls and next_direction != opposite(direction):
+            if new_position not in body_set and new_position not in wall_set and next_direction != opposite(direction):
                 if new_position not in visited:
                     visited.add(new_position)
-                    queue.append((nx, ny, next_direction, path + [next_direction]))
+                    queue.append((nx, ny, next_direction, path + [next_direction], depth + 1))
 
-                    # Prioritize returning the first valid non-reversing direction
-                    if len(path) == 0:  # Immediate move
-                        return next_direction
-
-    # Default to "s" if no path found (safe fallback)
-    return "s"
+    return ""
 
 
 async def agent_loop(server_address="localhost:8000", agent_name="student"):
@@ -292,6 +300,9 @@ async def agent_loop(server_address="localhost:8000", agent_name="student"):
         previous_horizontal_direction = None
         previous_vertical_direction = None
         current_direction = "d"
+        previous_horizontal_direction = "d"
+        previous_vertical_direction = "s"
+        steps = 0
         
         
 
@@ -461,7 +472,7 @@ async def agent_loop(server_address="localhost:8000", agent_name="student"):
                                 counter_up_steps_no_traverse +=1
                                 current_direction = "w"
                                 previous_vertical_direction = "w"
-                            key = no_traverse_search(map_size, body, sight_range, sight, map_walls, counter_down_steps, current_direction)
+                            key = no_traverse_search(map_size, body, sight_range, sight, map_walls, counter_down_steps, current_direction, previous_vertical_direction, previous_horizontal_direction)
 
                 await websocket.send(json.dumps({"cmd": "key", "key": key}))
                 
@@ -474,13 +485,16 @@ async def agent_loop(server_address="localhost:8000", agent_name="student"):
                 print("score = ",state.get('score'))
                 
                 print("traverse = ",traverse)
-                print("current_direction = ", current_direction)
+                print("current_direction = ",current_direction)
                 
                 if body is not None and map_walls is not None:
                     print_map_console(map_size, body, map_walls, sight)
                 else:
                     print("Body or map walls are not defined yet.")
+                    
+                steps += 1
 
+                print("steps = ",steps)
                 
                 #human start
                 for event in pygame.event.get():
