@@ -79,10 +79,11 @@ def isgoingup(head, body, map_size):
     wrapped_head_y = wrap_around(head[0], head[1] + 1, *map_size)[1]
     return wrapped_head_y == body[1][1]
 
-def traverse_chase(map_size, body, foodx, foody):
+def traverse_chase(map_size, body, foodx, foody, enemy_body):
     head = tuple(body[0])  
     target_position = (foodx, foody)
     width, height = map_size
+    enemy_body_set = set(enemy_body)
 
     # Convert body to a set for faster collision checks
     body_set = set(tuple(segment) for segment in body)
@@ -105,17 +106,18 @@ def traverse_chase(map_size, body, foodx, foody):
             next_position = (nx, ny)
 
             # Check if the next position is safe (not visited, not body)
-            if next_position not in visited and next_position not in body_set:
+            if next_position not in visited and next_position not in body_set and next_position not in enemy_body_set:
                 visited.add(next_position)
                 queue.append((next_position, path + [direction]))  # Append direction to path
 
     # Return an empty string if no path is found
     return ""
 
-def traverse_search(map_size, body, sight_range, counter_down_steps, search_target_position, current_direction, previous_vertical_direction, previous_horizontal_direction):
+def traverse_search(map_size, body, sight_range, counter_down_steps, search_target_position, current_direction, previous_vertical_direction, previous_horizontal_direction, enemy_body):
     head_x, head_y = body[0]
     width, height = map_size
     body_set = set(tuple(segment) for segment in body)
+    enemy_body_set = set(enemy_body)
 
     # Movement directions with deltas
     directions = {
@@ -125,13 +127,15 @@ def traverse_search(map_size, body, sight_range, counter_down_steps, search_targ
         "d": (1, 0)    # Right
     }
     
-    if len(body)>10:
-        depth_body_size = len(body)//2
+    if 20>len(body)>10:
+        depth_body_size = (int)(len(body)*0.7)
+    elif len(body)>20:
+        depth_body_size = (int)(len(body)*0.5)
     else:
         depth_body_size = 4
         
     # Determine search pattern direction priority
-    if head_x != search_target_position[0]:
+    if head_x != search_target_position[0] and current_direction == "d":
         # Moving right to reach the target column
         direction_priority = ["d", "s", "w", "a"]
     elif counter_down_steps < sight_range * 2:
@@ -159,7 +163,7 @@ def traverse_search(map_size, body, sight_range, counter_down_steps, search_targ
             new_position = (nx, ny)
 
             # Avoid collisions and loops, and ensure no immediate reversal
-            if new_position not in body_set and next_direction != opposite(direction):
+            if new_position not in body_set and next_direction != opposite(direction) and new_position not in enemy_body_set:
                 if new_position not in visited:
                     visited.add(new_position)
                     queue.append((nx, ny, next_direction, path + [next_direction], depth + 1))
@@ -171,7 +175,7 @@ def traverse_search(map_size, body, sight_range, counter_down_steps, search_targ
     return ""
 
 
-def no_traverse_chase(map_size, body, foodx, foody, map_walls):
+def no_traverse_chase(map_size, body, foodx, foody, map_walls, enemy_body):
     head = tuple(body[0])
     target_position = (foodx, foody)
     width, height = map_size
@@ -179,6 +183,7 @@ def no_traverse_chase(map_size, body, foodx, foody, map_walls):
     # Queue for BFS with initial state
     queue = collections.deque([(head, [])])
     visited = set([head])
+    enemy_body_set = set(enemy_body)
     
     # Body set for quick lookup and to keep track of future snake positions
     body_set = set(tuple(segment) for segment in body)
@@ -198,7 +203,7 @@ def no_traverse_chase(map_size, body, foodx, foody, map_walls):
                 new_position = (nx, ny)
 
                 # Avoid revisiting positions or colliding with body or walls
-                if new_position not in visited and new_position not in body_set and new_position not in map_walls:
+                if new_position not in visited and new_position not in body_set and new_position not in map_walls and new_position not in enemy_body_set:
                     # Add the position to visited and queue it for further exploration
                     visited.add(new_position)
                     queue.append((new_position, path + [direction]))
@@ -209,7 +214,7 @@ def no_traverse_chase(map_size, body, foodx, foody, map_walls):
     return ""
 
 
-def no_traverse_search(map_size, body, map_walls, current_direction, previous_vertical_direction, previous_horizontal_direction):
+def no_traverse_search(map_size, body, map_walls, current_direction, previous_vertical_direction, previous_horizontal_direction, enemy_body):
     head_x, head_y = body[0]
     width, height = map_size
 
@@ -221,8 +226,10 @@ def no_traverse_search(map_size, body, map_walls, current_direction, previous_ve
         "d": (1, 0)    # Right
     }
     
-    if len(body)>10:
-        depth_body_size = len(body)-5
+    if 20>len(body)>10:
+        depth_body_size = (int)(len(body)*0.7)
+    elif len(body)>20:
+        depth_body_size = (int)(len(body)*0.5)
     else:
         depth_body_size = 4
 
@@ -247,6 +254,7 @@ def no_traverse_search(map_size, body, map_walls, current_direction, previous_ve
     # Convert body parts and walls to sets for efficient collision checking
     body_set = set(tuple(segment) for segment in body)
     wall_set = set(map_walls)
+    enemy_body_set = set(enemy_body)
 
     # BFS queue with state (x, y, direction, path taken, depth)
     queue = collections.deque([(head_x, head_y, current_direction, [], 0)])
@@ -270,7 +278,7 @@ def no_traverse_search(map_size, body, map_walls, current_direction, previous_ve
 
             # Avoid body or wall collisions and ensure no immediate reversal
             new_position = (nx, ny)
-            if new_position not in body_set and new_position not in wall_set and next_direction != opposite(direction):
+            if new_position not in body_set and new_position not in wall_set and next_direction != opposite(direction) and new_position not in enemy_body_set:
                 if new_position not in visited:
                     visited.add(new_position)
                     queue.append((nx, ny, next_direction, path + [next_direction], depth + 1))
@@ -303,6 +311,7 @@ async def agent_loop(server_address="localhost:8000", agent_name="student"):
         previous_horizontal_direction = "d"
         previous_vertical_direction = "s"
         steps = 0
+        enemy_body = []
         
         
 
@@ -360,6 +369,14 @@ async def agent_loop(server_address="localhost:8000", agent_name="student"):
                 # get the sight of the snake
                 sight = state.get('sight')
                 
+                
+                if sight:
+                    for x in sight:
+                        for y in sight[x]:
+                            if sight[x][y] == 4:
+                                if [int(x), int(y)] not in body:
+                                    enemy_body.append((int(x), int(y)))
+                
                 # if the map is traversable
                 if traverse:
                     
@@ -370,12 +387,12 @@ async def agent_loop(server_address="localhost:8000", agent_name="student"):
                         for x in sight:
                             for y in sight[x]:
                                 
-                                # if food or superfood is in sight, chase algorithm
+                                # if food is in sight, chase algorithm
                                 if sight[x][y] == 2: 
                                     
                                     if body[0] == [int(x), int(y)]:
                                         continue
-                                    key = traverse_chase(map_size, body, int(x), int(y))
+                                    key = traverse_chase(map_size, body, int(x), int(y),enemy_body)
                                     food_found = True
                                     break
                                 
@@ -417,7 +434,7 @@ async def agent_loop(server_address="localhost:8000", agent_name="student"):
                                 current_direction = "w"
                                 previous_vertical_direction = "w"
                
-                        key = traverse_search(map_size, body, sight_range, counter_down_steps, search_target_position, current_direction, previous_vertical_direction, previous_horizontal_direction)
+                        key = traverse_search(map_size, body, sight_range, counter_down_steps, search_target_position, current_direction, previous_vertical_direction, previous_horizontal_direction,enemy_body)
                                     
                                    
                 # if the map is not traversable
@@ -438,7 +455,7 @@ async def agent_loop(server_address="localhost:8000", agent_name="student"):
                                     if (body[0][0] - int(x) > map_size[0] // 2) or (body[0][1] - int(y) > map_size[1] // 2) or (body[0][0] - int(x) < -map_size[0] // 2) or (body[0][1] - int(y) < -map_size[1] // 2):
                                         continue
                                     else:
-                                        key = no_traverse_chase(map_size, body, int(x), int(y), map_walls)
+                                        key = no_traverse_chase(map_size, body, int(x), int(y), map_walls,enemy_body)
                                         
                                     food_found = True
                                     break
@@ -472,7 +489,7 @@ async def agent_loop(server_address="localhost:8000", agent_name="student"):
                                 counter_up_steps_no_traverse +=1
                                 current_direction = "w"
                                 previous_vertical_direction = "w"
-                            key = no_traverse_search(map_size, body, map_walls, current_direction, previous_vertical_direction, previous_horizontal_direction)
+                            key = no_traverse_search(map_size, body, map_walls, current_direction, previous_vertical_direction, previous_horizontal_direction,enemy_body)
 
                 await websocket.send(json.dumps({"cmd": "key", "key": key}))
                 
@@ -543,5 +560,5 @@ async def agent_loop(server_address="localhost:8000", agent_name="student"):
 loop = asyncio.get_event_loop()
 SERVER = os.environ.get("SERVER", "localhost")
 PORT = os.environ.get("PORT", "8000")
-NAME = os.environ.get("NAME", getpass.getuser())
+NAME = os.environ.get("NAME", "student") 
 loop.run_until_complete(agent_loop(f"{SERVER}:{PORT}", NAME))
