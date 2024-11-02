@@ -4,13 +4,9 @@ import getpass
 import json
 import os
 import time
-import pygame
 import websockets
 import collections
 
-pygame.init()
-program_icon = pygame.image.load("data/icon2.png")
-pygame.display.set_icon(program_icon)
 
 def print_map_console(map_size, body, map_walls, sight):
     width, height = map_size
@@ -292,10 +288,6 @@ async def agent_loop(server_address="localhost:8000", agent_name="student"):
         # Receive information about static game properties
         await websocket.send(json.dumps({"cmd": "join", "name": agent_name}))
 
-        # Next 3 lines are not needed for AI agent
-        SCREEN = pygame.display.set_mode((299, 123))
-        SPRITES = pygame.image.load("data/pad.png").convert_alpha()
-        SCREEN.blit(SPRITES, (0, 0))
         
         map_size = []
         map_walls = []
@@ -513,45 +505,11 @@ async def agent_loop(server_address="localhost:8000", agent_name="student"):
 
                 print("steps = ",steps)
                 
-                #human start
-                for event in pygame.event.get():
-                    if event.type == pygame.QUIT:
-                        pygame.quit()
-
-                    if event.type == pygame.KEYDOWN:
-                        if event.key == pygame.K_UP:
-                            key = "w"
-                        elif event.key == pygame.K_LEFT:
-                            key = "a"
-                        elif event.key == pygame.K_DOWN:
-                            key = "s"
-                        elif event.key == pygame.K_RIGHT:
-                            key = "d"
-                        elif event.key == pygame.K_SPACE:
-                            key = " "
-                        elif event.key == pygame.K_a:
-                            key = "A"
-                        elif event.key == pygame.K_b:
-                            key = "B"
-
-                        elif event.key == pygame.K_d:
-                            import pprint
-
-                            pprint.pprint(state)
-
-                        await websocket.send(
-                            json.dumps({"cmd": "key", "key": key})
-                        )  # send key command to server - you must implement this send in the AI agent
-                        break
-                #human end
-                
                 
             except websockets.exceptions.ConnectionClosedOK:
                 print("Server has cleanly disconnected us")
                 return
 
-            # Next line is not needed for AI agent
-            pygame.display.flip()
 
 
 # DO NOT CHANGE THE LINES BELLOW
