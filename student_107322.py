@@ -134,6 +134,10 @@ def traverse_search(map_size, body, sight_range, counter_down_steps, search_targ
     if head_x != search_target_position[0] and current_direction == "d":
         # Moving right to reach the target column
         direction_priority = ["d", "s", "w", "a"]
+    elif current_direction == "a":
+        direction_priority = ["w", "a", "s", "d"]
+    elif current_direction == "w":
+        direction_priority = ["d", "w", "a", "s"]
     elif counter_down_steps < sight_range * 2:
         # Moving down for the specified number of steps
         direction_priority = ["s", "d", "a", "w"]
