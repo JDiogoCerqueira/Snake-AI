@@ -49,7 +49,7 @@ class Node:
         self.cost = cost
 
     # Gets the valid neighbors of the current node
-    def get_neighbors(self, map_size, traverse, walls, body_set):
+    def get_neighbors(self, map_size, traverse, walls, body_set, enemybody_set):
         neighbors = []
         for dx, dy in [(1, 0), (-1, 0), (0, 1), (0, -1)]:
             if traverse:    # Wrap around the edges
@@ -67,7 +67,7 @@ class Node:
                 continue
 
             # Avoid body collisions
-            if neighbor_pos in body_set:
+            if neighbor_pos in body_set or neighbor_pos in enemybody_set:
                 #print(f"Node at ({self.x}, {self.y}) has body neighbor at ({x}, {y})")
                 continue
 
@@ -114,11 +114,11 @@ class Snake:
         return len(self.body)
 
     # Find what the next move should be
-    def move(self, walls, food, superfood):
+    def move(self, walls, food, superfood, enemy):
         # If the snake's head is on a food tile, recalculate the path
         if tuple(self.head) in food or tuple(self.head) in superfood:
             print("Food eaten, recalculating path")
-            self.path = self.find_path_to_food(walls, food, superfood)
+            self.path = self.find_path_to_food(walls, food, superfood, enemy)
             if self.path:
                 self.update_direction()
                 return
@@ -126,14 +126,14 @@ class Snake:
         # If there's new food, try finding a path to it
         if food or superfood:
             print("Finding path to food")
-            self.path = self.find_path_to_food(walls, food, superfood)
+            self.path = self.find_path_to_food(walls, food, superfood, enemy)
             if self.path:
                 self.update_direction()
                 return
 
         # If there's no path to food, explore unvisited tiles
         print("Exploring unvisited tiles")
-        self.path = self.explore_unvisited(walls)
+        self.path = self.explore_unvisited(walls, enemy)
         
         self.update_direction()
 
@@ -177,7 +177,7 @@ class Snake:
             search_tree.nodes.sort(key=lambda node: node.cost)
     
     # Find path to the closest food using BFS with clear visited tracking
-    def find_path_to_food(self, walls, food, superfood):
+    def find_path_to_food(self, walls, food, superfood, enemy):
         start = Node(self.head[0], self.head[1])
         search_tree = SearchTree(start)
         search_tree.visited.add((start.x, start.y))
@@ -193,7 +193,7 @@ class Snake:
                 return current_node.get_path()  # Return path to food
 
             # Explore neighbors
-            neighbors = current_node.get_neighbors(map_size, self.traverse, walls, self.body_set)
+            neighbors = current_node.get_neighbors(map_size, self.traverse, walls, self.body_set, enemy.body_set)
             # Print head neighbors
             if current_pos == tuple(self.head):
                 print(f"Head neighbors: {neighbors}")
@@ -221,7 +221,7 @@ class Snake:
         return []
 
     # Explore unvisited or least-recently visited tiles based on cooldown values, prioritizing zero cooldown
-    def explore_unvisited(self, walls):
+    def explore_unvisited(self, walls, enemy):
         # Update the path by removing the first element (current head position)
         if self.path:
             print("Updating path: ", self.path)
@@ -255,7 +255,7 @@ class Snake:
                 best_path = current_node.get_path()
 
             # Explore neighbors
-            neighbors = current_node.get_neighbors(map_size, self.traverse, walls, self.body_set)
+            neighbors = current_node.get_neighbors(map_size, self.traverse, walls, self.body_set, enemy.body_set)
             valid_neighbors = []
 
             for neighbor in neighbors:
@@ -299,16 +299,21 @@ async def agent_loop(server_address="localhost:8000", agent_name="student"):
         food = {}
         superfood = {}
         
-        # Initialize the snake
-        snake = Snake(agent_name)
+        snake, enemy = None, None
 
         # Get the initial map data
-        walls, food, superfood = get_map_data(state, walls, food, superfood, snake)
+        walls, food, superfood = get_map_data(state, walls, food, superfood, snake, enemy)
         while True:
             try:
                 # Receive the current state of the game
                 state = json.loads(await websocket.recv())
                 start_time = time.time()
+                
+                # Initialize the snake
+                if snake == None:
+                    snake = Snake(state['name'], state['body'][0])
+                    enemy = Snake("Enemy")
+
                 # Check if the game is over by checking if there's a body in the state
                 if 'body' not in state:
                     print("Game over.")
@@ -316,15 +321,15 @@ async def agent_loop(server_address="localhost:8000", agent_name="student"):
                     state = json.loads(await websocket.recv())
                     print(f"Leaderboard: {state['highscores']}")
                     return
-                
+                    
                 # Update the walls, food, and superfood dictionaries
-                walls, food, superfood = get_map_data(state, walls, food, superfood, snake)
+                walls, food, superfood = get_map_data(state, walls, food, superfood, snake, enemy)
 
                 # Move the snake
-                snake.move(walls, food, superfood)
+                snake.move(walls, food, superfood, enemy)
 
                 # Display the map
-                display_map(state, snake, walls, food, superfood)
+                display_map(state, snake, walls, food, superfood, enemy)
 
                 # Get the next direction and send it
                 await websocket.send(json.dumps({"cmd": "key", "key": snake.direction}))
@@ -335,7 +340,7 @@ async def agent_loop(server_address="localhost:8000", agent_name="student"):
             pygame.display.flip()
 
 # Update map data based on initial state or current state with cooldown tracking
-def get_map_data(state, walls, food, superfood, snake):
+def get_map_data(state, walls, food, superfood, snake, enemy):
     # Initialize map data if it's the initial state
     if 'map' in state: 
         print("Initializing map data.")
@@ -349,7 +354,6 @@ def get_map_data(state, walls, food, superfood, snake):
                     food[(x, y)] = TILES['FOOD']
                 elif state['map'][x][y] == TILES['SUPERFOOD']:
                     superfood[(x, y)] = TILES['SUPERFOOD']
-
         return walls, food, superfood    
     
     # Update snake body
@@ -367,7 +371,12 @@ def get_map_data(state, walls, food, superfood, snake):
                 food[pos] = tile
             elif tile == TILES['SUPERFOOD']:
                 superfood[pos] = tile
+            elif tile == TILES['SNAKE_BODY'] and pos not in snake.body_set: # Spoted enemy
+                enemy.body.append(pos)
             elif tile == TILES['EMPTY']:
+                # If a previous enemy body was there, remove it
+                if pos in enemy.body:
+                    enemy.body.remove(pos)
                 if pos not in snake.cooldown_map:
                     snake.cooldown_map[pos] = cooldown_value
     
@@ -383,9 +392,9 @@ def get_map_data(state, walls, food, superfood, snake):
     return walls, food, superfood
 
 # Display map with snake, path, food, and cooldown tiles
-def display_map(state, snake, walls, food, superfood):
+def display_map(state, snake, walls, food, superfood, enemy):
     bars = "X" * map_size[0] * 2 
-    print("\033[H\033[J")
+    #print("\033[H\033[J")
     print(bars)
     
     for y in range(map_size[1]):
@@ -396,6 +405,8 @@ def display_map(state, snake, walls, food, superfood):
                     print("\033[1;36;40m██\033[0m", end="") # Head is cyan
                 else:
                     print("\033[1;32;40m██\033[0m", end="") # Body is green
+            elif pos in enemy.body_set:
+                print("\033[1;34;40m██\033[0m", end="") # Enemy body is blue
             elif pos in walls:
                 print("\033[1;37;40m██\033[0m", end="") # Walls are white
             elif pos in food:
@@ -413,7 +424,7 @@ def display_map(state, snake, walls, food, superfood):
     print(f"Snake {state['name']} - T[{state['traverse']}] Score: {state['score']} Size: {snake.length}\nSteps: {state['step']}\nPath: {snake.path}\nBody: {snake.body}")
     print(f"Food: {food}\nSuperfood: {superfood}")
     # Neighboards of head
-    print(f"Neighbors: {Node(snake.head[0], snake.head[1]).get_neighbors(map_size, state['traverse'], walls, snake.body_set)}")
+    print(f"Neighbors: {Node(snake.head[0], snake.head[1]).get_neighbors(map_size, state['traverse'], walls, snake.body_set, enemy.body_set)}")
     print("Move: {} \n\n\n".format(snake.direction))
     print("Time: ", time.time() - start_time)
 
