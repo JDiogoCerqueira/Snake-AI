@@ -11,9 +11,9 @@ program_icon = pygame.image.load("data/icon2.png")
 pygame.display.set_icon(program_icon)
 
 # TODO LIST
-# 1. Make sure path doesn't include walls or edge-wrapping when not traversing - probably done
-# 2. Search new path when food is eaten - probably done
-# 3. When exploring, don't discard previous path if it's still valid
+# 2. Make sure the snake doesn't put itself in a dead end
+#   - Check if there's a path out of the dead end before moving
+# 3. Take into account if the body is going to be out of the way by the time the head gets there
 
 
 # Map-related constants
@@ -100,6 +100,8 @@ class Snake:
         self.path = []
         self.traverse = True
         self.cooldown_map = {}
+        self.unexplored_limit = 2
+
 
     @property
     def head(self):
@@ -116,8 +118,8 @@ class Snake:
     # Find what the next move should be
     def move(self, walls, food, superfood, enemy):
         # If the snake's head is on a food tile, recalculate the path
-        if tuple(self.head) in food or tuple(self.head) in superfood:
-            print("Food eaten, recalculating path")
+        if tuple(self.head) in {**food, **superfood}:
+            #print("Food eaten, recalculating path")
             self.path = self.find_path_to_food(walls, food, superfood, enemy)
             if self.path:
                 self.update_direction()
@@ -125,14 +127,17 @@ class Snake:
 
         # If there's new food, try finding a path to it
         if food or superfood:
-            print("Finding path to food")
+            #print("Finding path to food")
             self.path = self.find_path_to_food(walls, food, superfood, enemy)
-            if self.path:
-                self.update_direction()
-                return
-
+            # If path is empty, explore unvisited tiles
+            if self.path == []:
+                #print("Exploring unvisited tiles")
+                self.path = self.explore_unvisited(walls, enemy)
+            self.update_direction()
+            return
+        
         # If there's no path to food, explore unvisited tiles
-        print("Exploring unvisited tiles")
+        #print("Exploring unvisited tiles")
         self.path = self.explore_unvisited(walls, enemy)
         
         self.update_direction()
@@ -151,6 +156,7 @@ class Snake:
 
     # Update direction based on the next movement in path with edge wrapping
     def update_direction(self):
+        # Unstable
         if self.path is None or len(self.path) <= 1:
             self.direction = DIRECTIONS['DEFAULT']
             self.path = []
@@ -167,6 +173,53 @@ class Snake:
         elif next_move[1] == (self.head[1] + 1) % map_size[1]:
             self.direction = DIRECTIONS['DOWN']
 
+    def can_move(self, path, walls, body_set, enemybody_set):
+        curr_tile = tuple(path[0])
+
+        for i in range(1, len(path)):
+            next_tile = tuple(path[i])
+
+            # Current tile can't traverse to the next tile
+            if not self.traverse:
+                if next_tile in walls:
+                    return False
+                # Current tile in an edge and next tile is out of bounds
+                if curr_tile[0] == 0 and next_tile[0] == map_size[0] - 1:
+                    return False
+                if curr_tile[0] == map_size[0] - 1 and next_tile[0] == 0:
+                    return False
+                if curr_tile[1] == 0 and next_tile[1] == map_size[1] - 1:
+                    return False
+                if curr_tile[1] == map_size[1] - 1 and next_tile[1] == 0:
+                    return False
+
+            # Current tile is a body or enemy body
+            if next_tile in body_set or next_tile in enemybody_set:
+                return False
+
+            curr_tile = next_tile
+
+        return True
+
+    # Check if the path is still valid
+    def continue_path(self, path, walls, body_set, enemybody_set):
+        # Path has valid proportions
+        if self.path and len(self.path) > 1:
+            # Head is at the start of the path
+            if self.head == self.path[0]:
+                #print("Head is at the start of the path")
+                return True
+
+            # Check if the path is blocked
+            for i in range(1, len(self.path)):
+                if self.can_move(self.path, walls, body_set, enemybody_set):
+                    continue
+                #print("Path blocked at ", self.path[i-1], self.path[i])
+                return False
+
+            #print("Continuing with the current path, ", self.path)
+            return True
+        return False
     def add_to_open(self, search_tree, neighbors, strategy="bfs"):
         if strategy == "bfs":
             search_tree.nodes.extend(neighbors)
@@ -196,7 +249,8 @@ class Snake:
             neighbors = current_node.get_neighbors(map_size, self.traverse, walls, self.body_set, enemy.body_set)
             # Print head neighbors
             if current_pos == tuple(self.head):
-                print(f"Head neighbors: {neighbors}")
+                #print(f"Head neighbors: {neighbors}")
+                pass
 
             valid_neighbors = []
 
@@ -217,42 +271,65 @@ class Snake:
 
             self.add_to_open(search_tree, valid_neighbors, "bfs")
 
-        print("No path found to food")
+        #print("No path found to food")
         return []
 
     # Explore unvisited or least-recently visited tiles based on cooldown values, prioritizing zero cooldown
     def explore_unvisited(self, walls, enemy):
         # Update the path by removing the first element (current head position)
         if self.path:
-            print("Updating path: ", self.path)
+            #print("Updating path: ", self.path)
             self.path.pop(0)
 
         # Check if the updated path is still valid
-        if self.path and len(self.path) > 1:
-            print("Continuing with the current path, ", self.path)
+        if self.continue_path(self.path, walls, self.body_set, enemy.body_set):
+            #print("Continuing path: ", self.path)
             return self.path
-
+        
         start = Node(self.head[0], self.head[1])
         search_tree = SearchTree(start)
         search_tree.visited.add((start.x, start.y))
 
         best_path = []
         lowest_cooldown = float('inf')
+        max_distance = 0    # Furthest distance from a cooldown zone
+
+        visited = set()     # Keep track of visited nodes
+
+        
 
         while search_tree.nodes:
             current_node = search_tree.nodes.pop(0)
             current_pos = (current_node.x, current_node.y)
 
+            # Check if the time limit has been reached
+            if time.time() - start_time > time_limit:
+                break
+
+            # Skip already visited nodes
+            if current_pos in visited:
+                continue
+
+            visited.add(current_pos)
+
             # Get cooldown value for the current position
             cooldown = self.cooldown_map.get(current_pos, 0)
 
-            # Look for tiles with lowest cooldown possible
-            if cooldown == 0 and current_pos not in self.body_set:
-                print("Found zero cooldown tile at ", current_pos)
-                return current_node.get_path()
-            elif cooldown < lowest_cooldown:
-                lowest_cooldown = cooldown
+            # Get the distance from the current position to the nearest cooldown zone
+            distance = min([abs(current_pos[0] - x) + abs(current_pos[1] - y) for x, y in self.cooldown_map.keys()]) if self.cooldown_map else 0
+
+            # Look for tiles with lowest cooldown and furthest distance from cooldown zones
+            if cooldown < lowest_cooldown or (cooldown == lowest_cooldown and distance > max_distance):
                 best_path = current_node.get_path()
+                lowest_cooldown = cooldown
+                max_distance = distance
+            
+            # Count the number of unexplored blocks in the path
+            unexplored_count = sum(1 for pos in best_path if pos not in self.cooldown_map)
+
+            # Stop the search if the limit is reached
+            if unexplored_count > self.unexplored_limit:
+                break
 
             # Explore neighbors
             neighbors = current_node.get_neighbors(map_size, self.traverse, walls, self.body_set, enemy.body_set)
@@ -276,9 +353,9 @@ class Snake:
             self.add_to_open(search_tree, valid_neighbors, "bfs")
 
         if best_path:
-            print("Path found to unvisited tiles: ", best_path)
+            #print("Path found to unvisited tiles: ", best_path)
             return best_path
-        print("No path found to unvisited tiles")
+        #print("No path found to unvisited tiles")
         return []
 
 async def agent_loop(server_address="localhost:8000", agent_name="student"):
@@ -290,10 +367,12 @@ async def agent_loop(server_address="localhost:8000", agent_name="student"):
         SPRITES = pygame.image.load("data/pad.png").convert_alpha()
         SCREEN.blit(SPRITES, (0, 0))
         
-        global map_size, start_time
+        global map_size, start_time, fps, time_limit, start_time
 
         # Get the initial state of the game
         state = json.loads(await websocket.recv())
+        fps = state['fps']
+        time_limit = 0.5 * (1 / fps)# Time limit for pathfinding
         map_size = tuple(state['size'])
         walls = set()
         food = {}
@@ -330,10 +409,15 @@ async def agent_loop(server_address="localhost:8000", agent_name="student"):
 
                 # Display the map
                 display_map(state, snake, walls, food, superfood, enemy)
-
-                # Get the next direction and send it
+                
+                # Send the next direction
                 await websocket.send(json.dumps({"cmd": "key", "key": snake.direction}))
-
+                print("Time: ", time.time() - start_time, " \n\n\n")
+                if time.time() - start_time > 1/fps:
+                    print("Time limit exceeded <%f>s" % (1/fps))
+                
+    
+                
             except websockets.exceptions.ConnectionClosedOK:
                 print("Server has disconnected.")
                 return
@@ -367,19 +451,30 @@ def get_map_data(state, walls, food, superfood, snake, enemy):
     for x, y_dict in state['sight'].items():
         for y, tile in y_dict.items():
             pos = (int(x), int(y))
+            # Food found
             if tile == TILES['FOOD']:
                 food[pos] = tile
+            # Superfood found
             elif tile == TILES['SUPERFOOD']:
                 superfood[pos] = tile
-            elif tile == TILES['SNAKE_BODY'] and pos not in snake.body_set: # Spoted enemy
+            # Enemy body found
+            elif tile == TILES['SNAKE_BODY'] and pos not in snake.body_set:
                 enemy.body.append(pos)
-            elif tile == TILES['EMPTY']:
-                # If a previous enemy body was there, remove it
-                if pos in enemy.body:
+            # Empty tiles and walls are equally treated, except for when traversing
+            elif tile == TILES['EMPTY'] or tile == TILES['WALL']:
+                # Enemy gone
+                if pos in enemy.body_set:
                     enemy.body.remove(pos)
-                if pos not in snake.cooldown_map:
-                    snake.cooldown_map[pos] = cooldown_value
-    
+                # Food gone
+                if pos in food:
+                    food.pop(pos)
+                # Superfood gone
+                if pos in superfood:
+                    superfood.pop(pos)
+
+            # Apply cooldown
+            snake.cooldown_map[pos] = cooldown_value
+          
     # Remove food that has been eaten
     if tuple(snake.head) in food:
         food.pop(tuple(snake.head))
@@ -393,11 +488,19 @@ def get_map_data(state, walls, food, superfood, snake, enemy):
 
 # Display map with snake, path, food, and cooldown tiles
 def display_map(state, snake, walls, food, superfood, enemy):
-    bars = "X" * map_size[0] * 2 
+    if state['traverse']:
+        bars = "O" * map_size[0] * 2
+    else:
+        bars = "X" * map_size[0] * 2 
+    
     #print("\033[H\033[J")
-    print(bars)
+    print(bars) 
     
     for y in range(map_size[1]):
+        if state['traverse']:
+            print("O", end="")  # Print "O" at the left side
+        else:
+            print("X", end="")  # Print "X" at the left side
         for x in range(map_size[0]):
             pos = (x, y)
             if pos in snake.body_set:
@@ -419,14 +522,18 @@ def display_map(state, snake, walls, food, superfood, enemy):
                 print("\033[1;30;40m██\033[0m", end="") # Cooldown tiles are black
             else:
                 print("  ", end="") # Empty tiles
+        if state['traverse']:
+            print("O", end="")  # Print "O" at the left side
+        else:
+            print("X", end="")  # Print "X" at the left side
         print()
     print(bars)
-    print(f"Snake {state['name']} - T[{state['traverse']}] Score: {state['score']} Size: {snake.length}\nSteps: {state['step']}\nPath: {snake.path}\nBody: {snake.body}")
+    print(f"Snake {state['name']} - T[{state['traverse']}] Score: {state['score']} Size: {snake.length}\nSteps: {state['step']} - Sig_Range: {state['range']} - Cooldown: {min(snake.cooldown_map.values())}\nPath: {snake.path}\nBody: {snake.body}")
     print(f"Food: {food}\nSuperfood: {superfood}")
     # Neighboards of head
     print(f"Neighbors: {Node(snake.head[0], snake.head[1]).get_neighbors(map_size, state['traverse'], walls, snake.body_set, enemy.body_set)}")
-    print("Move: {} \n\n\n".format(snake.direction))
-    print("Time: ", time.time() - start_time)
+    print("Move: {}".format(snake.direction))
+    
 
 
 # The following code initiates the agent
