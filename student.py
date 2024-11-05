@@ -1,522 +1,624 @@
-"""Example client."""
 import asyncio
-import getpass
 import json
 import os
 import time
+
 import websockets
-import collections
 
 
-def print_map_console(map_size, body, map_walls, sight):
-    width, height = map_size
-    map_representation = [["." for _ in range(width)] for _ in range(height)]
+# TODO LIST
+# 2. Make sure the snake doesn't put itself in a dead end
+#   - Check if there's a path out of the dead end before moving
+# 3. Take into account if the body is going to be out of the way by the time the head gets there
+# 4. Sometimes, best path to explore only has one tile
+#   - This makes snake collide with
+
+# Map-related constants
+TILES = {'EMPTY': 0, 'WALL': 1, 'FOOD': 2, 'SUPERFOOD': 3, 'SNAKE_BODY': 4}
+DIRECTIONS = {'UP': 'w', 'DOWN': 's', 'LEFT': 'a', 'RIGHT': 'd', 'DEFAULT': ''}
+
+class SearchTree:
+    def __init__(self, root, ):
+        self.root = root
+        self.nodes = [root]     # List of nodes in the tree
+        self.visited = set()    # Set of visited nodes
+
+    @property
+    def length(self):
+        return len(self.nodes)
+
+    def get_path(self, x, y):
+        node = self.get_node(x, y)
+        if node:
+            return node.get_path()
+        return None
     
-    # Add walls to the map
-    for (wall_x, wall_y) in map_walls:
-        map_representation[wall_y][wall_x] = "#"
+    def __str__(self):
+        return f"Tree with {len(self.nodes)} nodes"
     
-    # Add the body of the snake to the map
-    for i, (body_x, body_y) in enumerate(body):
-        if i == 0:
-            map_representation[body_y][body_x] = "H"  # Head of the snake
-        else:
-            map_representation[body_y][body_x] = "O"  # Body of the snake
+    def __repr__(self):
+        return self.__str__()
     
-    # Add fruits from sight to the map
-    for x_str, y_dict in sight.items():
-        x = int(x_str)
-        for y_str, value in y_dict.items():
-            y = int(y_str)
-            if value == 2:  # Only add fruits (value == 2)
-                map_representation[y][x] = "F"
-            elif value == 3: # Only add superfruits (value == 3)
-                map_representation[y][x] = "S"
+class Node:
+    def __init__(self, x, y, parent=None, cost=0):
+        self.x, self.y = x, y
+        self.parent = parent
+        self.cost = cost
 
-    # Print each row of the map
-    for row in map_representation:
-        print(" ".join(row))
-    print("\n" + "-" * (2 * width))  # Divider for readability
+    @property
+    def get_position(self):
+        return self.x, self.y
 
-def wrap_around(x, y, width, height):
-    return x % width, y % height
+    # Gets the valid neighbors of the current node
+    def get_neighbors(self, map_size, traverse, walls, body_set, enemybody_set):
+        neighbors = []
+        for dx, dy in [(1, 0), (-1, 0), (0, 1), (0, -1)]:
+            if traverse:    # Wrap around the edges
+                x, y = (self.x + dx) % map_size[0], (self.y + dy) % map_size[1]
+            else:           # Stay within the map boundaries
+                x, y = self.x + dx, self.y + dy
+                if x < 0 or x >= map_size[0] or y < 0 or y >= map_size[1]:
+                    #print(f"Node at ({self.x}, {self.y}) has out-of-bounds neighbor at ({x}, {y})")
+                    continue
+            neighbor_pos = (x, y)
 
-def opposite(direction):
-    opposites = {"w": "s", "s": "w", "a": "d", "d": "a"}
-    return opposites[direction]
-
-def body_parts_are_separated(head, body, map_size):
-    width, height = map_size
-
-    wrapped_head_x, wrapped_head_y = wrap_around(head[0], head[1], width, height)
-
-    head_left = wrapped_head_x < width // 2
-    body_left = body[1][0] < width // 2  
-
-    head_top = wrapped_head_y < height // 2
-    body_top = body[1][1] < height // 2  
-
-    return (head_left != body_left) or (head_top != body_top)
-
-
-def isgoingleft(head, body, map_size):
-    wrapped_head_x = wrap_around(head[0] + 1, head[1], *map_size)[0]
-    return wrapped_head_x == body[1][0]
-
-def isgoingright(head, body, map_size):
-    wrapped_head_x = wrap_around(head[0] - 1, head[1], *map_size)[0]
-    return wrapped_head_x == body[1][0]
-
-def isgoingdown(head, body, map_size):
-    wrapped_head_y = wrap_around(head[0], head[1] - 1, *map_size)[1]
-    return wrapped_head_y == body[1][1]
-
-def isgoingup(head, body, map_size):
-    wrapped_head_y = wrap_around(head[0], head[1] + 1, *map_size)[1]
-    return wrapped_head_y == body[1][1]
-
-def traverse_chase(map_size, body, foodx, foody, enemy_body):
-    head = tuple(body[0])  
-    target_position = (foodx, foody)
-    width, height = map_size
-    enemy_body_set = set(enemy_body)
-
-    # Convert body to a set for faster collision checks
-    body_set = set(tuple(segment) for segment in body)
-
-    # Queue with (position, path_taken)
-    queue = collections.deque([(head, [])])  
-    visited = set([head])  
-
-    while queue:
-        (x, y), path = queue.popleft()
-
-        # If we've reached the food, return the first move in the path
-        if (x, y) == target_position:
-            if path:
-                return path[0]  # The initial move towards the target
-
-        # Explore in all four directions with priority
-        for direction, (dx, dy) in zip(["w", "s", "a", "d"], [(0, -1), (0, 1), (-1, 0), (1, 0)]):
-            nx, ny = wrap_around(x + dx, y + dy, width, height)
-            next_position = (nx, ny)
-
-            # Check if the next position is safe (not visited, not body)
-            if next_position not in visited and next_position not in body_set and next_position not in enemy_body_set:
-                visited.add(next_position)
-                queue.append((next_position, path + [direction]))  # Append direction to path
-
-    # Return an empty string if no path is found
-    return ""
-
-def traverse_search(map_size, body, sight_range, counter_down_steps, search_target_position, current_direction, previous_vertical_direction, previous_horizontal_direction, enemy_body):
-    head_x, head_y = body[0]
-    width, height = map_size
-    body_set = set(tuple(segment) for segment in body)
-    enemy_body_set = set(enemy_body)
-
-    # Movement directions with deltas
-    directions = {
-        "w": (0, -1),  # Up
-        "s": (0, 1),   # Down
-        "a": (-1, 0),  # Left
-        "d": (1, 0)    # Right
-    }
-    
-    if 20>len(body)>10:
-        depth_body_size = (int)(len(body)*0.7)
-    elif len(body)>20:
-        depth_body_size = (int)(len(body)*0.5)
-    else:
-        depth_body_size = 4
-        
-    # Determine search pattern direction priority
-    if head_x != search_target_position[0] and current_direction == "d":
-        # Moving right to reach the target column
-        direction_priority = ["d", "s", "w", "a"]
-    elif counter_down_steps < sight_range * 2:
-        # Moving down for the specified number of steps
-        direction_priority = ["s", "d", "a", "w"]
-    else:
-        # If target position is reached and down steps are completed, resume moving right
-        direction_priority = ["d", "s", "w", "a"]
-
-    # Queue for BFS with state (x, y, direction, path taken, depth)
-    queue = collections.deque([(head_x, head_y, current_direction, [], 0)])
-    visited = set([(head_x, head_y)])
-
-    while queue:
-        x, y, direction, path, depth = queue.popleft()
-
-        # Return if we’ve reached a valid path to follow the search pattern
-        if depth >= depth_body_size and path:
-            return path[0]
-
-        # Explore each direction in priority order
-        for next_direction in direction_priority:
-            dx, dy = directions[next_direction]
-            nx, ny = (x + dx) % width, (y + dy) % height
-            new_position = (nx, ny)
-
-            # Avoid collisions and loops, and ensure no immediate reversal
-            if new_position not in body_set and next_direction != opposite(direction) and new_position not in enemy_body_set:
-                if new_position not in visited:
-                    visited.add(new_position)
-                    queue.append((nx, ny, next_direction, path + [next_direction], depth + 1))
-
-                    # Return the first valid move to maintain the search pattern
-                    if depth == 0:  
-                        return next_direction
-
-    return ""
-
-
-def no_traverse_chase(map_size, body, foodx, foody, map_walls, enemy_body):
-    head = tuple(body[0])
-    target_position = (foodx, foody)
-    width, height = map_size
-
-    # Queue for BFS with initial state
-    queue = collections.deque([(head, [])])
-    visited = set([head])
-    enemy_body_set = set(enemy_body)
-    
-    # Body set for quick lookup and to keep track of future snake positions
-    body_set = set(tuple(segment) for segment in body)
-    while queue:
-        (x, y), path = queue.popleft()
-
-        # If the target position is reached, return the first step in the path
-        if (x, y) == target_position:
-            return path[0] if path else ""
-
-        # Explore each possible direction
-        for direction, (dx, dy) in zip(["w", "s", "a", "d"], [(0, -1), (0, 1), (-1, 0), (1, 0)]):
-            nx, ny = x + dx, y + dy
-
-            # Check map boundaries
-            if 0 <= nx < width and 0 <= ny < height:
-                new_position = (nx, ny)
-
-                # Avoid revisiting positions or colliding with body or walls
-                if new_position not in visited and new_position not in body_set and new_position not in map_walls and new_position not in enemy_body_set:
-                    # Add the position to visited and queue it for further exploration
-                    visited.add(new_position)
-                    queue.append((new_position, path + [direction]))
-
-                    # Update body set for the next round to predict future collisions
-                    body_set.add(new_position)
-
-    return ""
-
-
-def no_traverse_search(map_size, body, map_walls, current_direction, previous_vertical_direction, previous_horizontal_direction, enemy_body):
-    head_x, head_y = body[0]
-    width, height = map_size
-
-    # Define movement directions with deltas
-    directions = {
-        "w": (0, -1),  # Up
-        "s": (0, 1),   # Down
-        "a": (-1, 0),  # Left
-        "d": (1, 0)    # Right
-    }
-    
-    if 20>len(body)>10:
-        depth_body_size = (int)(len(body)*0.7)
-    elif len(body)>20:
-        depth_body_size = (int)(len(body)*0.5)
-    else:
-        depth_body_size = 4
-
-    # Set adaptive priorities based on the current and previous directions
-    if current_direction == "s" and previous_horizontal_direction == "d":
-        direction_priority = ["s", "d", "a", "w"]
-    elif current_direction == "s" and previous_horizontal_direction == "a":
-        direction_priority = ["s", "a", "d", "w"]
-    elif current_direction == "w" and previous_horizontal_direction == "d":
-        direction_priority = ["w", "d", "a", "s"]
-    elif current_direction == "w" and previous_horizontal_direction == "a":
-        direction_priority = ["w", "a", "d", "s"]
-    elif current_direction == "d" and previous_vertical_direction == "s":
-        direction_priority = ["d", "s", "w", "a"]
-    elif current_direction == "d" and previous_vertical_direction == "w":
-        direction_priority = ["d", "w", "s", "a"]
-    elif current_direction == "a" and previous_vertical_direction == "s":
-        direction_priority = ["a", "s", "w", "d"]
-    elif current_direction == "a" and previous_vertical_direction == "w":
-        direction_priority = ["a", "w", "s", "d"]
-
-    # Convert body parts and walls to sets for efficient collision checking
-    body_set = set(tuple(segment) for segment in body)
-    wall_set = set(map_walls)
-    enemy_body_set = set(enemy_body)
-
-    # BFS queue with state (x, y, direction, path taken, depth)
-    queue = collections.deque([(head_x, head_y, current_direction, [], 0)])
-    visited = set([(head_x, head_y)])
-
-    while queue:
-        x, y, direction, path, depth = queue.popleft()
-
-        # Stop at depth equal to body size // 2 and check for a valid path of at least body size // 2 moves
-        if depth >= depth_body_size and path:
-            return path[0]  # Return the initial move if it allows safe navigation for body size // 2 moves
-
-        # Explore each direction in priority order
-        for next_direction in direction_priority:
-            dx, dy = directions[next_direction]
-            nx, ny = x + dx, y + dy
-
-            # Skip invalid moves that go out of bounds
-            if not (0 <= nx < width and 0 <= ny < height):
+            # Skip walls if not traversing
+            if not traverse and neighbor_pos in walls:
+                #print(f"Node at ({self.x}, {self.y}) has wall neighbor at ({x}, {y})")
                 continue
 
-            # Avoid body or wall collisions and ensure no immediate reversal
-            new_position = (nx, ny)
-            if new_position not in body_set and new_position not in wall_set and next_direction != opposite(direction) and new_position not in enemy_body_set:
-                if new_position not in visited:
-                    visited.add(new_position)
-                    queue.append((nx, ny, next_direction, path + [next_direction], depth + 1))
+            # Avoid body collisions
+            if neighbor_pos in body_set or neighbor_pos in enemybody_set:
+                #print(f"Node at ({self.x}, {self.y}) has body neighbor at ({x}, {y})")
+                continue
 
-    return ""
+            neighbors.append(Node(x, y, self, self.cost + 1))
 
+        #print(f"Node at ({self.x}, {self.y}) neighbors: {neighbors}")
+        return neighbors
+
+    def get_path(self):
+        path, node = [], self
+        while node:
+            path.append((node.x, node.y))
+            node = node.parent
+        return path[::-1]
+    
+    def __str__(self):
+        return f"Node at ({self.x}, {self.y})"
+    
+    def __repr__(self):
+        return self.__str__()
+
+class Snake:
+    def __init__(self, name, position=(-1, -1)):
+        self.name = name
+        self.body = [position]
+        self.direction = DIRECTIONS['RIGHT']
+        self.score = 0
+        self.alive = True
+        self.sight_range = 3
+        self.path = []
+        self.traverse = True
+        self.cooldown_map = {}
+        self.unexplored_limit = 50
+        self.illegal_moves = set()
+
+    @property
+    def head(self):
+        return self.body[0]
+    
+    @property
+    def body_set(self):
+        return set(map(tuple, self.body))
+    
+    @property
+    def length(self):
+        return len(self.body)
+    
+    """
+    !!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
+    !!!!!!!!!!!!!!!!! Still needs work !!!!!!!!!!!!!!!!!
+    !!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
+    """
+    # Check if the current path leads to a dead-end
+    def is_dead_end(self, walls, body_set, enemybody_set):
+        map_copy = [[0] * map_size[1] for _ in range(map_size[0])]
+        
+        # Copy the map with walls and body
+        if not self.traverse:
+            for x, y in walls: 
+                map_copy[x][y] = 1
+        for x, y in body_set:    
+            map_copy[x][y] = 1
+        for x, y in enemybody_set:
+            map_copy[x][y] = 1
+
+        # Perform flood fill from the next head position
+        return not self.flood_fill(self.path[1], map_copy, self.traverse)
+
+    """
+    !!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
+    !!!!!!!!!!!!!!!!! Still needs work !!!!!!!!!!!!!!!!!
+    !!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
+    """
+    # Perform flood fill to check if there is any open space reachable from start
+    # If the flood area is lesser than the snake size, we can't go there
+    # Flood starts at the end of the path
+    def flood_fill(self, start, map_copy, traverse):
+        stack = [start]
+        visited = set()
+        visited.add(start)  # Marca a posição inicial como visitada
+        open_space_count = 0  # Conta a quantidade de células livres
+
+        while stack:
+            x, y = stack.pop()
+            open_space_count += 1
+
+            # Adiciona vizinhos
+            for dx, dy in [(1, 0), (-1, 0), (0, 1), (0, -1)]:
+                nx, ny = x + dx, y + dy
+                if traverse:
+                    nx, ny = nx % map_size[0], ny % map_size[1]
+                else:
+                    if nx < 0 or nx >= map_size[0] or ny < 0 or ny >= map_size[1]:
+                        continue
+
+                # Verifica se a célula é livre e não visitada
+                if map_copy[nx][ny] == 0 and (nx, ny) not in visited:
+                    visited.add((nx, ny))
+                    stack.append((nx, ny))
+
+        # Retorna True se o espaço livre é suficiente para o corpo do snake
+        return open_space_count >= len(self.body)
+
+
+    # Find what the next move should be
+    def move(self, walls, food, superfood, enemy):
+        # Reset the list of illegal moves
+        self.reset_illegal_moves()
+
+        # If there's food, try finding a path to it
+        if food or superfood:
+            print("Finding path to food")
+            self.path = self.find_path_to_food(walls, food, superfood, enemy)
+        else:
+            # If there's no food, explore the map
+            print("Exploring unvisited tiles")
+            self.path = self.explore_unvisited(walls, enemy)
+
+        # Check if the next move leads to a dead end
+        if self.path and len(self.path) > 1:
+            if self.is_dead_end(walls, self.body_set, enemy.body_set):
+                # Mark the next move as illegal and find an alternative path
+                self.illegal_moves.add(self.path[1])
+                print("Next move leads to a dead end, finding alternative path")
+                self.path = self.explore_unvisited(walls, enemy)
+            else:
+                print("Looking good, moving to next tile")
+                self.update_direction()
+                return
+        else:
+            print("No valid path found, avoiding collision")
+            self.path = self.find_valid_move(walls, enemy)
+            print("New path: ", self.path)
+
+        self.update_direction()
+        return
+
+    # Update the cooldown values for each tile
+    def decrement_cooldown(self):
+        for tile, cooldown in list(self.cooldown_map.items()):
+            if cooldown > 1:
+                self.cooldown_map[tile] -= 1
+            else:
+                self.cooldown_map.pop(tile)  # Remove when cooldown reaches zero
+
+    # Update the snake's body with the information from the server
+    def update_body(self, body):
+        self.body = body
+
+    # Update direction based on the next movement in path with edge wrapping
+    def update_direction(self):
+        # Unstable
+        if self.path is None or len(self.path) < 2:
+            self.direction = DIRECTIONS['DEFAULT']
+            self.path = []
+            return
+
+        # Calculate direction with edge wrapping
+        next_move = self.path[1]
+        if next_move[0] == (self.head[0] - 1) % map_size[0]:
+            self.direction = DIRECTIONS['LEFT']
+        elif next_move[0] == (self.head[0] + 1) % map_size[0]:
+            self.direction = DIRECTIONS['RIGHT']
+        elif next_move[1] == (self.head[1] - 1) % map_size[1]:
+            self.direction = DIRECTIONS['UP']
+        elif next_move[1] == (self.head[1] + 1) % map_size[1]:
+            self.direction = DIRECTIONS['DOWN']
+
+    # Find a valid move that does not lead to a collision.        
+    def find_valid_move(self, walls, enemy):            
+            head_node = Node(self.head[0], self.head[1])
+            valid_moves = [move for move in head_node.get_neighbors(map_size, self.traverse,
+                                                                    walls, self.body_set, enemy.body_set)
+                            if (move.x, move.y) not in self.illegal_moves]
+            if valid_moves:
+                print("Valid moves found ", valid_moves[0])
+                return [self.head, (valid_moves[0].x, valid_moves[0].y)]
+            
+            else:
+                print("No valid moves found")
+                return [self.head]  # No valid move found, stay in the current position
+
+    # Reset the list of illegal moves
+    def reset_illegal_moves(self):
+        # Clear the list every few moves or under certain conditions
+        if len(self.illegal_moves):
+            self.illegal_moves.clear()
+
+    # Check if the snake can move along the path
+    def can_move(self, path, walls, body_set, enemybody_set):
+        curr_tile = tuple(path[0])
+ 
+        for i in range(1, len(path)):
+            next_tile = tuple(path[i])
+
+            # Current tile can't traverse to the next tile
+            if not self.traverse:
+                if next_tile in walls:
+                    return False
+                # Current tile in an edge and next tile is out of bounds
+                if curr_tile[0] == 0 and next_tile[0] == map_size[0] - 1:
+                    return False
+                if curr_tile[0] == map_size[0] - 1 and next_tile[0] == 0:
+                    return False
+                if curr_tile[1] == 0 and next_tile[1] == map_size[1] - 1:
+                    return False
+                if curr_tile[1] == map_size[1] - 1 and next_tile[1] == 0:
+                    return False
+
+            # Current tile is a body or enemy body
+            if next_tile in body_set or next_tile in enemybody_set:
+                return False
+
+            # Iterate to the next tile
+            curr_tile = next_tile
+
+        return True
+
+    # Check if the previous exploration path is still valid
+    def continue_path(self, walls, body_set, enemybody_set):
+        # Path has valid proportions
+        if self.path and len(self.path) > 1:    # Path has at least 2 elements, head and next move
+            # Head is at the start of the path
+            if tuple(self.head) == self.path[0]:
+                # Check if the path is blocked
+                for i in range(1, len(self.path)):
+                    if self.can_move(self.path, walls, body_set, enemybody_set):
+                        print("Valid tile at ", self.path[i])
+                        continue    # Path is still valid
+                    print("Path blocked at ", self.path[i-1], self.path[i])
+                    return False
+                print("Path is still valid")
+                return True
+            print("Head is not at the start of the path ", self.head, self.path[0])
+            
+        print("Path is invalid")
+        return False
+    
+    def add_to_open(self, search_tree, neighbors, strategy="bfs"):
+        if strategy == "bfs":
+            search_tree.nodes.extend(neighbors)
+        elif strategy == "dfs":
+            search_tree.nodes = neighbors + search_tree.nodes
+        elif strategy == "ucs":
+            search_tree.nodes.extend(neighbors)
+            search_tree.nodes.sort(key=lambda node: node.cost)
+    
+    # Find path to the closest food
+    def find_path_to_food(self, walls, food, superfood, enemy):
+        start = Node(self.head[0], self.head[1])
+        search_tree = SearchTree(start)
+        search_tree.visited.add((start.x, start.y))
+
+        target_food = {**food, **superfood}  # Combine both food types
+
+        while search_tree.nodes:
+            current_node = search_tree.nodes.pop(0)
+            current_pos = (current_node.x, current_node.y)
+
+            # Check if we've found food at the current node
+            if current_pos in target_food:
+                print("Path found to food")
+                return current_node.get_path()  # Return path to food
+
+            # Explore neighbors
+            neighbors = current_node.get_neighbors(map_size, self.traverse, walls, self.body_set, enemy.body_set)
+            valid_neighbors = []
+
+            for neighbor in neighbors:
+                neighbor_pos = (neighbor.x, neighbor.y)
+
+                # Skip visited nodes
+                if neighbor_pos in search_tree.visited:
+                    continue
+
+                # Skip blocked nodes
+                if neighbor_pos in walls:
+                    continue
+
+                # Add valid neighbors to the search tree
+                valid_neighbors.append(neighbor)
+                search_tree.visited.add(neighbor_pos)
+
+            self.add_to_open(search_tree, valid_neighbors, "bfs")
+
+        print("No path found to food")
+        return []
+
+    # Explore unvisited or least-recently visited tiles based on cooldown values, prioritizing zero cooldown
+    def explore_unvisited(self, walls, enemy):
+        # Update the path by removing the first element (current head position)
+        if self.path:
+            print("Updating path: ", self.path)
+            self.path.pop(0)
+            print("Updated path: ", self.path)
+
+        # Check if the updated path is still valid
+        if self.continue_path(walls, self.body_set, enemy.body_set):
+            print("Continuing path: ", self.path)
+            return self.path
+
+        time_to_explore = time.time()
+        
+        start = Node(self.head[0], self.head[1])
+        search_tree = SearchTree(start)
+        search_tree.visited.add((start.x, start.y))
+
+        best_path = []
+        lowest_cooldown = float('inf')
+        max_distance = 0    # Furthest distance from a cooldown zone
+
+        visited = set()     # Keep track of visited nodes
+        while search_tree.nodes:
+            current_node = search_tree.nodes.pop(0)
+            current_pos = (current_node.x, current_node.y)
+
+            # Check if the time limit has been reached
+            if time.time() - start_time > time_limit:
+                break
+
+            # Skip already visited nodes
+            if current_pos in visited:
+                continue
+
+            visited.add(current_pos)
+
+            # Get cooldown value for the current position
+            cooldown = self.cooldown_map.get(current_pos, 0)
+
+            # Get the distance from the current position to the nearest cooldown zone
+            distance = min([abs(current_pos[0] - x) + abs(current_pos[1] - y) for x, y in self.cooldown_map.keys()]) if self.cooldown_map else 0
+
+            # Look for tiles with lowest cooldown and furthest distance from cooldown zones
+            if cooldown < lowest_cooldown or (cooldown == lowest_cooldown and distance > max_distance):
+                best_path = current_node.get_path()
+                lowest_cooldown = cooldown
+                max_distance = distance
+
+            # Count the number of unexplored blocks in the path
+            unexplored_count = sum(1 for pos in best_path if pos not in self.cooldown_map)
+
+            # Stop the search if the limit is reached
+            if unexplored_count > self.unexplored_limit:
+                break
+
+            # Explore neighbors
+            neighbors = current_node.get_neighbors(map_size, self.traverse, walls, self.body_set, enemy.body_set)
+            valid_neighbors = []
+
+            for neighbor in neighbors:
+                neighbor_pos = (neighbor.x, neighbor.y)
+
+                # Skip visited nodes
+                if neighbor_pos in search_tree.visited:
+                    continue
+
+                # Skip walls
+                if neighbor_pos in walls:
+                    continue
+
+                # Add valid neighbors to the search tree
+                valid_neighbors.append(neighbor)
+                search_tree.visited.add(neighbor_pos)
+
+            self.add_to_open(search_tree, valid_neighbors, "bfs")
+
+        if best_path:
+            print("Path found to unvisited tiles: ", best_path)
+            print("Time to explore: ", time.time() - time_to_explore)
+            return best_path
+        print("No path found to unvisited tiles")
+        print("Time to explore: ", time.time() - time_to_explore)
+        return []
 
 async def agent_loop(server_address="localhost:8000", agent_name="student"):
-    """Example client loop."""
     async with websockets.connect(f"ws://{server_address}/player") as websocket:
         # Receive information about static game properties
         await websocket.send(json.dumps({"cmd": "join", "name": agent_name}))
 
-        
-        map_size = []
-        map_walls = []
-        get_current_position = False
-        counter_down_steps = 0
-        counter_down_steps_no_traverse = 0
-        counter_up_steps_no_traverse = 0
-        current_position = ()
-        search_target_position = (0,0)
-        previous_horizontal_direction = None
-        previous_vertical_direction = None
-        current_direction = "d"
-        previous_horizontal_direction = "d"
-        previous_vertical_direction = "s"
-        steps = 0
-        enemy_body = []
-        
-        
+        global map_size, start_time, fps, time_limit, start_time
 
+        # Get the initial state of the game
+        state = json.loads(await websocket.recv())
+        fps = state['fps']
+        time_limit = 0.4 * (1 / fps)# Time limit for pathfinding
+        map_size = tuple(state['size'])
+        walls = set()
+        food = {}
+        superfood = {}
+        
+        snake, enemy = None, None
+
+        # Get the initial map data
+        walls, food, superfood = get_map_data(state, walls, food, superfood, snake, enemy)
         while True:
             try:
-                state = json.loads(
-                    await websocket.recv()
-                )  # receive game update, this must be called timely or your game will get out of sync with the server
-                #print(
-                #    state
-                #)  # print the state, you can use this to further process the game state
-                # Next lines are only for the Human Agent, the key values are nonetheless the correct ones!
+                # Receive the current state of the game
+                state = json.loads(await websocket.recv())
+                start_time = time.time()
                 
-                key = ""
-                
-                
-                start = time.time()
-                
-                
-                
-                #  state[size] = [ x, y ] (width - height, of the map)
-                #  state[map] = [x][y] = 1 (wall), 0 (empty) (map of the game, x corresponds to width/columns and y to height/rows) [y1, y2, y3, ... , yn] [y1, y2, y3, ... , yn] ... [y1, y2, y3, ... , yn]
-                #  state[body] = [ [ x,y ] , ... , [ x,y ] ] (positions of the body)
-                #  state[range] = int (range of sight)
-                #  state[traverse] = bool (if the map is traversable)
-                #  state[sight] = { 'x' : { 'y' : value }, ... } (squares that snake can see)
-                #  value = 0 (empty), 1 (wall), 2 (food), 3 (superfood), 4 (snake body)
-                #  superfood can change traversability of the map, increase the size of the snake and change range of sight
-                
+                # Initialize the snake
+                if snake == None:
+                    snake = Snake(state['name'], state['body'][0])
+                    enemy = Snake("Enemy")
 
-                map_size_state = state.get('size')
-                
-                # get the size of the map, should only be done once
-                if map_size_state:
-                    map_size = map_size_state
-                
-                # get the walls of the map
-                map_state = state.get('map')                
-                if map_state:
+                # Check if the game is over by checking if there's a body in the state
+                if 'body' not in state:
+                    print("Game over.")
+                    # Display the leaderboard
+                    state = json.loads(await websocket.recv())
+                    print(f"Leaderboard: {state['highscores']}")
+                    return
+                    
+                # Update the walls, food, and superfood dictionaries
+                walls, food, superfood = get_map_data(state, walls, food, superfood, snake, enemy)
 
-                    for x in range(len(map_state)):  
-                        for y in range(len(map_state[x])): 
-                            if map_state[x][y] == 1: 
-                                map_walls.append((x, y))  
+                # Move the snake
+                snake.move(walls, food, superfood, enemy)
 
-                # get all info about snake body
-                body = state.get('body')
+                # Display the map
+                display_map(state, snake, walls, food, superfood, enemy)
                 
-                # get the range of sight
-                sight_range = state.get('range')
+                # Send the next direction
+                await websocket.send(json.dumps({"cmd": "key", "key": snake.direction}))
+                print("Time: ", time.time() - start_time, " \n\n\n")
+                if time.time() - start_time > 1/fps:
+                    print("Time limit exceeded <%f>s" % (1/fps))
                 
-                # get if the map is traversable
-                traverse = state.get('traverse')
-                
-                # get the sight of the snake
-                sight = state.get('sight')
-                
-                
-                if sight:
-                    for x in sight:
-                        for y in sight[x]:
-                            if sight[x][y] == 4:
-                                if [int(x), int(y)] not in body:
-                                    enemy_body.append((int(x), int(y)))
-                
-                # if the map is traversable
-                if traverse:
-                    
-                    food_found = False
-                    
-                    # if food or superfood is in sight, chase algorithm
-                    if sight:
-                        for x in sight:
-                            for y in sight[x]:
-                                
-                                # if food is in sight, chase algorithm
-                                if sight[x][y] == 2: 
-                                    
-                                    if body[0] == [int(x), int(y)]:
-                                        continue
-                                    key = traverse_chase(map_size, body, int(x), int(y),enemy_body)
-                                    food_found = True
-                                    break
-                                
-                            if food_found:
-                                break
-                                    
-                    # if no food or superfood is in sight, search algorithm
-                    if not food_found:
-                        
-                        if body:
-                            if isgoingdown(body[0], body, map_size):
-                                counter_down_steps_no_traverse += 1
-                                counter_up_steps_no_traverse = 0
-                                current_direction = "s"
-                                previous_vertical_direction = "s"
-                                counter_down_steps += 1
-                                get_current_position = False
-                                
-                            if isgoingright(body[0], body, map_size):
-                                counter_down_steps_no_traverse = 0
-                                counter_up_steps_no_traverse = 0
-                                current_direction = "d"
-                                previous_horizontal_direction = "d"
-                                counter_down_steps = 0
-                                if not get_current_position:
-                                    current_position = body[0]
-                                    search_target_position = wrap_around(current_position[0] + map_size[0] - 1, current_position[1], map_size[0], map_size[1])
-                                    get_current_position = True
-                            
-                            if isgoingleft(body[0], body, map_size):
-                                counter_down_steps_no_traverse = 0
-                                counter_up_steps_no_traverse = 0
-                                current_direction = "a"
-                                previous_horizontal_direction = "a"
-                                
-                            if isgoingup(body[0], body, map_size):
-                                counter_down_steps_no_traverse = 0
-                                counter_up_steps_no_traverse +=1
-                                current_direction = "w"
-                                previous_vertical_direction = "w"
-               
-                        key = traverse_search(map_size, body, sight_range, counter_down_steps, search_target_position, current_direction, previous_vertical_direction, previous_horizontal_direction,enemy_body)
-                                    
-                                   
-                # if the map is not traversable
-                else:
-                    
-                    food_found = False
-                    
-                    if sight:
-                        for x in sight:
-                            for y in sight[x]:
-                                
-                                # if food or superfood is in sight, chase algorithm
-                                if sight[x][y] == 2 or sight[x][y] == 3:
-                                    
-                                    if body[0] == [int(x), int(y)]:
-                                        continue
-                                    
-                                    if (body[0][0] - int(x) > map_size[0] // 2) or (body[0][1] - int(y) > map_size[1] // 2) or (body[0][0] - int(x) < -map_size[0] // 2) or (body[0][1] - int(y) < -map_size[1] // 2):
-                                        continue
-                                    else:
-                                        key = no_traverse_chase(map_size, body, int(x), int(y), map_walls,enemy_body)
-                                        
-                                    food_found = True
-                                    break
-                                
-                            if food_found:
-                                break
-                                    
-                    # if no food or superfood is in sight, search algorithm
-                    if not food_found:
-                        if body:
-                            if isgoingdown(body[0], body, map_size):
-                                counter_down_steps_no_traverse += 1
-                                counter_up_steps_no_traverse = 0
-                                current_direction = "s"
-                                previous_vertical_direction = "s"
-                                
-                            if isgoingright(body[0], body, map_size):
-                                counter_down_steps_no_traverse = 0
-                                counter_up_steps_no_traverse = 0
-                                current_direction = "d"
-                                previous_horizontal_direction = "d"
-                            
-                            if isgoingleft(body[0], body, map_size):
-                                counter_down_steps_no_traverse = 0
-                                counter_up_steps_no_traverse = 0
-                                current_direction = "a"
-                                previous_horizontal_direction = "a"
-                                
-                            if isgoingup(body[0], body, map_size):
-                                counter_down_steps_no_traverse = 0
-                                counter_up_steps_no_traverse +=1
-                                current_direction = "w"
-                                previous_vertical_direction = "w"
-                            key = no_traverse_search(map_size, body, map_walls, current_direction, previous_vertical_direction, previous_horizontal_direction,enemy_body)
-
-                await websocket.send(json.dumps({"cmd": "key", "key": key}))
-                
-                
-                
-                end = time.time()
-                
-                print("time = " ,end - start,"\n\n\n") 
-                
-                print("score = ",state.get('score'))
-                
-                print("traverse = ",traverse)
-                print("current_direction = ",current_direction)
-                
-                if body is not None and map_walls is not None:
-                    print_map_console(map_size, body, map_walls, sight)
-                else:
-                    print("Body or map walls are not defined yet.")
-                    
-                steps += 1
-
-                print("steps = ",steps)
-                
+    
                 
             except websockets.exceptions.ConnectionClosedOK:
-                print("Server has cleanly disconnected us")
+                print("Server has disconnected.")
                 return
 
+# Update map data based on initial state or current state with cooldown tracking
+def get_map_data(state, walls, food, superfood, snake, enemy):
+    # Initialize map data if it's the initial state
+    if 'map' in state: 
+        print("Initializing map data.")
+        for x in range(map_size[0]):
+            for y in range(map_size[1]):
+                if state['map'][x][y] == TILES['EMPTY']:
+                    pass
+                elif state['map'][x][y] == TILES['WALL']:
+                    walls.add((x, y))
+                elif state['map'][x][y] == TILES['FOOD']:
+                    food[(x, y)] = TILES['FOOD']
+                elif state['map'][x][y] == TILES['SUPERFOOD']:
+                    superfood[(x, y)] = TILES['SUPERFOOD']
+        return walls, food, superfood    
+    
+    # Update snake body
+    snake.update_body(state['body'])
+
+    # Update snake traversal mode
+    snake.traverse = state['traverse']
+
+    # Update sight and apply cooldown for new empty tiles
+    cooldown_value = map_size[0] * map_size[1]  // snake.sight_range ** 2 * 3
+    for x, y_dict in state['sight'].items():
+        for y, tile in y_dict.items():
+            pos = (int(x), int(y))
+            # Food found
+            if tile == TILES['FOOD']:
+                food[pos] = tile
+            # Superfood found
+            elif tile == TILES['SUPERFOOD']:
+                superfood[pos] = tile
+            # Enemy body found
+            elif tile == TILES['SNAKE_BODY'] and pos not in snake.body_set:
+                enemy.body.append(pos)
+            # Empty tiles and walls are equally treated, except for when traversing
+            elif tile == TILES['EMPTY'] or tile == TILES['WALL']:
+                # Enemy gone
+                if pos in enemy.body_set:
+                    enemy.body.remove(pos)
+                # Food gone
+                if pos in food:
+                    food.pop(pos)
+                # Superfood gone
+                if pos in superfood:
+                    superfood.pop(pos)
+
+            # Apply cooldown
+            snake.cooldown_map[pos] = cooldown_value
+          
+    # Remove food that has been eaten
+    if tuple(snake.head) in food:
+        food.pop(tuple(snake.head))
+    elif tuple(snake.head) in superfood:
+        superfood.pop(tuple(snake.head))
+
+    # Decrement cooldown for each tile
+    snake.decrement_cooldown()
+
+    return walls, food, superfood
+
+# Display map with snake, path, food, and cooldown tiles
+def display_map(state, snake, walls, food, superfood, enemy):
+    if state['traverse']:
+        bars = "O" * (map_size[0] * 2 + 2)
+    else:
+        bars = "X" * (map_size[0] * 2 + 2)
+    
+    # print("\033[H\033[J")
+    print(bars) 
+    
+    for y in range(map_size[1]):
+        if state['traverse']:
+            print("O", end="")  # Print "O" at the left side
+        else:
+            print("X", end="")  # Print "X" at the left side
+        for x in range(map_size[0]):
+            pos = (x, y)
+            if pos in snake.body_set:
+                if pos == tuple(snake.head):
+                    print("\033[1;36;40m██\033[0m", end="") # Head is cyan
+                else:
+                    print("\033[1;32;40m██\033[0m", end="") # Body is green
+            elif pos in enemy.body_set:
+                print("\033[1;34;40m██\033[0m", end="") # Enemy body is blue
+            elif pos in walls:
+                print("\033[1;37;40m██\033[0m", end="") # Walls are white
+            elif pos in food:
+                print("\033[1;31;40m██\033[0m", end="") # Food is red
+            elif pos in superfood:
+                print("\033[1;33;40m██\033[0m", end="") # Superfood is yellow
+            elif pos in snake.path:
+                print("\033[1;35;40m██\033[0m", end="") # Path is magenta
+            elif pos in snake.cooldown_map:
+                print("\033[1;30;40m██\033[0m", end="") # Cooldown tiles are black
+            else:
+                print("  ", end="") # Empty tiles
+        if state['traverse']:
+            print("O", end="")  # Print "O" at the left side
+        else:
+            print("X", end="")  # Print "X" at the left side
+        print()
+    print(bars)
+    print(f"Snake {state['name']} - T[{state['traverse']}] Score: {state['score']} Size: {snake.length}\nSteps: {state['step']} - Sig_Range: {state['range']} - Cooldown: {min(snake.cooldown_map.values())}\nPath: {snake.path}\nBody: {snake.body}")
+    print(f"Food: {food}\nSuperfood: {superfood}")
+    # Neighboards of head
+    print(f"Neighbors: {Node(snake.head[0], snake.head[1]).get_neighbors(map_size, state['traverse'], walls, snake.body_set, enemy.body_set)}")
+    print("Move: {}".format(snake.direction))
+    
 
 
-# DO NOT CHANGE THE LINES BELLOW
-# You can change the default values using the command line, example:
-# $ NAME='arrumador' python3 client.py
+# The following code initiates the agent
 loop = asyncio.get_event_loop()
 SERVER = os.environ.get("SERVER", "localhost")
 PORT = os.environ.get("PORT", "8000")
-NAME = os.environ.get("NAME", getpass.getuser())
+NAME = os.environ.get("NAME", "Student")
 loop.run_until_complete(agent_loop(f"{SERVER}:{PORT}", NAME))
