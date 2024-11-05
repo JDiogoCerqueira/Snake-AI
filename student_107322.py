@@ -109,7 +109,7 @@ def traverse_chase(map_size, body, foodx, foody, enemy_body):
     # Return an empty string if no path is found
     return ""
 
-def traverse_search(map_size, body, sight_range, counter_down_steps, search_target_position, current_direction, previous_vertical_direction, previous_horizontal_direction, enemy_body):
+def traverse_search(map_size, body, sight_range, counter_down_steps, search_target_position, current_direction, previous_vertical_direction, previous_horizontal_direction, enemy_body, counter_right_steps):
     head_x, head_y = body[0]
     width, height = map_size
     body_set = set(tuple(segment) for segment in body)
@@ -131,19 +131,20 @@ def traverse_search(map_size, body, sight_range, counter_down_steps, search_targ
         depth_body_size = 4
         
     # Determine search pattern direction priority
-    if head_x != search_target_position[0] and current_direction == "d":
+    if (counter_right_steps < width-1)  and current_direction == "d":
         # Moving right to reach the target column
         direction_priority = ["d", "s", "w", "a"]
+    elif current_direction == "d":
+        direction_priority = ["s", "d", "w", "a"]
     elif current_direction == "a":
-        direction_priority = ["w", "a", "s", "d"]
+            direction_priority = ["s", "a", "w", "d"]
     elif current_direction == "w":
-        direction_priority = ["d", "w", "a", "s"]
-    elif counter_down_steps < sight_range * 2:
+        direction_priority = ["a", "w", "d", "s"]
+    elif (counter_down_steps < (sight_range * 2)) and current_direction == "s":
         # Moving down for the specified number of steps
         direction_priority = ["s", "d", "a", "w"]
-    else:
-        # If target position is reached and down steps are completed, resume moving right
-        direction_priority = ["d", "s", "w", "a"]
+    elif current_direction == "s":
+        direction_priority = ["d", "s", "a", "w"]
 
     # Queue for BFS with state (x, y, direction, path taken, depth)
     queue = collections.deque([(head_x, head_y, current_direction, [], 0)])
@@ -167,10 +168,6 @@ def traverse_search(map_size, body, sight_range, counter_down_steps, search_targ
                 if new_position not in visited:
                     visited.add(new_position)
                     queue.append((nx, ny, next_direction, path + [next_direction], depth + 1))
-
-                    # Return the first valid move to maintain the search pattern
-                    if depth == 0:  
-                        return next_direction
 
     return ""
 
@@ -297,8 +294,7 @@ async def agent_loop(server_address="localhost:8000", agent_name="student"):
         map_walls = []
         get_current_position = False
         counter_down_steps = 0
-        counter_down_steps_no_traverse = 0
-        counter_up_steps_no_traverse = 0
+        counter_right_steps = 0
         current_position = ()
         search_target_position = (0,0)
         previous_horizontal_direction = None
@@ -400,18 +396,16 @@ async def agent_loop(server_address="localhost:8000", agent_name="student"):
                         
                         if body:
                             if isgoingdown(body[0], body, map_size):
-                                counter_down_steps_no_traverse += 1
-                                counter_up_steps_no_traverse = 0
                                 current_direction = "s"
                                 previous_vertical_direction = "s"
                                 counter_down_steps += 1
+                                counter_right_steps = 0
                                 get_current_position = False
                                 
                             if isgoingright(body[0], body, map_size):
-                                counter_down_steps_no_traverse = 0
-                                counter_up_steps_no_traverse = 0
                                 current_direction = "d"
                                 previous_horizontal_direction = "d"
+                                counter_right_steps += 1
                                 counter_down_steps = 0
                                 if not get_current_position:
                                     current_position = body[0]
@@ -419,18 +413,20 @@ async def agent_loop(server_address="localhost:8000", agent_name="student"):
                                     get_current_position = True
                             
                             if isgoingleft(body[0], body, map_size):
-                                counter_down_steps_no_traverse = 0
-                                counter_up_steps_no_traverse = 0
                                 current_direction = "a"
+                                counter_right_steps = 0
                                 previous_horizontal_direction = "a"
+                                counter_down_steps = 0
+                                get_current_position = False
                                 
                             if isgoingup(body[0], body, map_size):
-                                counter_down_steps_no_traverse = 0
-                                counter_up_steps_no_traverse +=1
+                                counter_down_steps = 0
+                                counter_right_steps = 0
                                 current_direction = "w"
                                 previous_vertical_direction = "w"
+                                get_current_position = False
                
-                        key = traverse_search(map_size, body, sight_range, counter_down_steps, search_target_position, current_direction, previous_vertical_direction, previous_horizontal_direction,enemy_body)
+                        key = traverse_search(map_size, body, sight_range, counter_down_steps, search_target_position, current_direction, previous_vertical_direction, previous_horizontal_direction,enemy_body, counter_right_steps)
                                     
                                    
                 # if the map is not traversable
@@ -463,30 +459,39 @@ async def agent_loop(server_address="localhost:8000", agent_name="student"):
                     if not food_found:
                         if body:
                             if isgoingdown(body[0], body, map_size):
-                                counter_down_steps_no_traverse += 1
-                                counter_up_steps_no_traverse = 0
                                 current_direction = "s"
                                 previous_vertical_direction = "s"
                                 
                             if isgoingright(body[0], body, map_size):
-                                counter_down_steps_no_traverse = 0
-                                counter_up_steps_no_traverse = 0
                                 current_direction = "d"
                                 previous_horizontal_direction = "d"
                             
                             if isgoingleft(body[0], body, map_size):
-                                counter_down_steps_no_traverse = 0
-                                counter_up_steps_no_traverse = 0
                                 current_direction = "a"
                                 previous_horizontal_direction = "a"
                                 
                             if isgoingup(body[0], body, map_size):
-                                counter_down_steps_no_traverse = 0
-                                counter_up_steps_no_traverse +=1
                                 current_direction = "w"
                                 previous_vertical_direction = "w"
                             key = no_traverse_search(map_size, body, map_walls, current_direction, previous_vertical_direction, previous_horizontal_direction,enemy_body)
 
+                if key == "s":
+                    xcheck = (body[0][0], (body[0][1] + 1) % map_size[1])
+                    if xcheck in enemy_body:
+                        continue
+                elif key == "w":
+                    xcheck = (body[0][0], (body[0][1] - 1) % map_size[1])
+                    if xcheck in enemy_body:
+                        continue
+                elif key == "a":
+                    xcheck = ((body[0][0] - 1) % map_size[0], body[0][1])
+                    if xcheck in enemy_body:
+                        continue
+                elif key == "d":
+                    xcheck = ((body[0][0] + 1) % map_size[0], body[0][1])
+                    if xcheck in enemy_body:
+                        continue
+                    
                 await websocket.send(json.dumps({"cmd": "key", "key": key}))
                 
                 
