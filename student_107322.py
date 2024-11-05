@@ -45,20 +45,6 @@ def opposite(direction):
     opposites = {"w": "s", "s": "w", "a": "d", "d": "a"}
     return opposites[direction]
 
-def body_parts_are_separated(head, body, map_size):
-    width, height = map_size
-
-    wrapped_head_x, wrapped_head_y = wrap_around(head[0], head[1], width, height)
-
-    head_left = wrapped_head_x < width // 2
-    body_left = body[1][0] < width // 2  
-
-    head_top = wrapped_head_y < height // 2
-    body_top = body[1][1] < height // 2  
-
-    return (head_left != body_left) or (head_top != body_top)
-
-
 def isgoingleft(head, body, map_size):
     wrapped_head_x = wrap_around(head[0] + 1, head[1], *map_size)[0]
     return wrapped_head_x == body[1][0]
@@ -109,7 +95,7 @@ def traverse_chase(map_size, body, foodx, foody, enemy_body):
     # Return an empty string if no path is found
     return ""
 
-def traverse_search(map_size, body, sight_range, counter_down_steps, search_target_position, current_direction, previous_vertical_direction, previous_horizontal_direction, enemy_body, counter_right_steps):
+def traverse_search(map_size, body, sight_range, counter_down_steps, current_direction, enemy_body, counter_right_steps):
     head_x, head_y = body[0]
     width, height = map_size
     body_set = set(tuple(segment) for segment in body)
@@ -124,9 +110,9 @@ def traverse_search(map_size, body, sight_range, counter_down_steps, search_targ
     }
     
     if 20>len(body)>10:
-        depth_body_size = (int)(len(body)*0.7)
-    elif len(body)>20:
         depth_body_size = (int)(len(body)*0.5)
+    elif len(body)>20:
+        depth_body_size = (int)(len(body)*0.3)
     else:
         depth_body_size = 4
         
@@ -224,29 +210,29 @@ def no_traverse_search(map_size, body, map_walls, current_direction, previous_ve
     }
     
     if 20>len(body)>10:
-        depth_body_size = (int)(len(body)*0.7)
-    elif len(body)>20:
         depth_body_size = (int)(len(body)*0.5)
+    elif len(body)>20:
+        depth_body_size = (int)(len(body)*0.3)
     else:
         depth_body_size = 4
 
     # Set adaptive priorities based on the current and previous directions
     if current_direction == "s" and previous_horizontal_direction == "d":
-        direction_priority = ["s", "d", "a", "w"]
-    elif current_direction == "s" and previous_horizontal_direction == "a":
         direction_priority = ["s", "a", "d", "w"]
+    elif current_direction == "s" and previous_horizontal_direction == "a":
+        direction_priority = ["s", "d", "a", "w"]
     elif current_direction == "w" and previous_horizontal_direction == "d":
-        direction_priority = ["w", "d", "a", "s"]
-    elif current_direction == "w" and previous_horizontal_direction == "a":
         direction_priority = ["w", "a", "d", "s"]
+    elif current_direction == "w" and previous_horizontal_direction == "a":
+        direction_priority = ["w", "d", "a", "s"]
     elif current_direction == "d" and previous_vertical_direction == "s":
-        direction_priority = ["d", "s", "w", "a"]
-    elif current_direction == "d" and previous_vertical_direction == "w":
         direction_priority = ["d", "w", "s", "a"]
+    elif current_direction == "d" and previous_vertical_direction == "w":
+        direction_priority = ["d", "s", "w", "a"]
     elif current_direction == "a" and previous_vertical_direction == "s":
-        direction_priority = ["a", "s", "w", "d"]
-    elif current_direction == "a" and previous_vertical_direction == "w":
         direction_priority = ["a", "w", "s", "d"]
+    elif current_direction == "a" and previous_vertical_direction == "w":
+        direction_priority = ["a", "s", "w", "d"]
 
     # Convert body parts and walls to sets for efficient collision checking
     body_set = set(tuple(segment) for segment in body)
@@ -426,7 +412,7 @@ async def agent_loop(server_address="localhost:8000", agent_name="student"):
                                 previous_vertical_direction = "w"
                                 get_current_position = False
                
-                        key = traverse_search(map_size, body, sight_range, counter_down_steps, search_target_position, current_direction, previous_vertical_direction, previous_horizontal_direction,enemy_body, counter_right_steps)
+                        key = traverse_search(map_size, body, sight_range, counter_down_steps, current_direction, enemy_body, counter_right_steps)
                                     
                                    
                 # if the map is not traversable
@@ -475,22 +461,6 @@ async def agent_loop(server_address="localhost:8000", agent_name="student"):
                                 previous_vertical_direction = "w"
                             key = no_traverse_search(map_size, body, map_walls, current_direction, previous_vertical_direction, previous_horizontal_direction,enemy_body)
 
-                if key == "s":
-                    xcheck = (body[0][0], (body[0][1] + 1) % map_size[1])
-                    if xcheck in enemy_body:
-                        continue
-                elif key == "w":
-                    xcheck = (body[0][0], (body[0][1] - 1) % map_size[1])
-                    if xcheck in enemy_body:
-                        continue
-                elif key == "a":
-                    xcheck = ((body[0][0] - 1) % map_size[0], body[0][1])
-                    if xcheck in enemy_body:
-                        continue
-                elif key == "d":
-                    xcheck = ((body[0][0] + 1) % map_size[0], body[0][1])
-                    if xcheck in enemy_body:
-                        continue
                     
                 await websocket.send(json.dumps({"cmd": "key", "key": key}))
                 
