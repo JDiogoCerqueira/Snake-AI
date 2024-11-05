@@ -101,7 +101,8 @@ class Snake:
         self.path = []
         self.traverse = True
         self.cooldown_map = {}
-        self.unexplored_limit = 5
+        self.unexplored_limit = 50
+        self.illegal_moves = set()
 
     @property
     def head(self):
@@ -120,8 +121,8 @@ class Snake:
     !!!!!!!!!!!!!!!!! Still needs work !!!!!!!!!!!!!!!!!
     !!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
     """
-    # Check if moving to next_head will result in a dead end
-    def is_dead_end(self, next_head, walls, body_set, enemybody_set):
+    # Check if the current path leads to a dead-end
+    def is_dead_end(self, walls, body_set, enemybody_set):
         map_copy = [[0] * map_size[1] for _ in range(map_size[0])]
         
         # Copy the map with walls and body
@@ -132,9 +133,9 @@ class Snake:
             map_copy[x][y] = 1
         for x, y in enemybody_set:
             map_copy[x][y] = 1
-        
+
         # Perform flood fill from the next head position
-        return not self.flood_fill(next_head, map_copy, self.traverse)
+        return not self.flood_fill(self.path[1], map_copy, self.traverse)
 
     """
     !!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
@@ -142,21 +143,19 @@ class Snake:
     !!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
     """
     # Perform flood fill to check if there is any open space reachable from start
+    # If the flood area is lesser than the snake size, we can't go there
+    # Flood starts at the end of the path
     def flood_fill(self, start, map_copy, traverse):
         stack = [start]
         visited = set()
-        
+        visited.add(start)  # Marca a posição inicial como visitada
+        open_space_count = 0  # Conta a quantidade de células livres
+
         while stack:
             x, y = stack.pop()
-            if (x, y) in visited:
-                continue
-            visited.add((x, y))
-            
-            # Check if the current position is open
-            if map_copy[x][y] == 0:
-                return True
-            
-            # Add neighbors to the stack
+            open_space_count += 1
+
+            # Adiciona vizinhos
             for dx, dy in [(1, 0), (-1, 0), (0, 1), (0, -1)]:
                 nx, ny = x + dx, y + dy
                 if traverse:
@@ -164,39 +163,17 @@ class Snake:
                 else:
                     if nx < 0 or nx >= map_size[0] or ny < 0 or ny >= map_size[1]:
                         continue
-                if (nx, ny) not in visited:
+
+                # Verifica se a célula é livre e não visitada
+                if map_copy[nx][ny] == 0 and (nx, ny) not in visited:
+                    visited.add((nx, ny))
                     stack.append((nx, ny))
-        
-        return False
+
+        # Retorna True se o espaço livre é suficiente para o corpo do snake
+        return open_space_count >= len(self.body)
+
 
     # Find what the next move should be
-    def move(self, walls, food, superfood, enemy):
-        # If there's food, try finding a path to it
-        if food or superfood:
-            print("Finding path to food")
-            self.path = self.find_path_to_food(walls, food, superfood, enemy)
-        else:
-            # If there's no food, explore the map
-            print("Exploring unvisited tiles")
-            self.path = self.explore_unvisited(walls, enemy)
-
-        # Check if the next move leads to a dead end
-        if self.path and len(self.path) > 1:
-            next_head = self.path[1]
-            if self.is_dead_end(next_head, walls, self.body_set, enemy.body_set):
-                print("Next move leads to a dead end, finding alternative path")
-                self.path = self.explore_unvisited(walls, enemy)
-            else:
-                print("Looking good, moving to next tile")
-                self.update_direction()
-                return
-        else:
-            print("No valid path found, avoiding collision")
-            self.path = self.find_valid_move(walls, enemy)
-            print("New path: ", self.path)
-
-        self.update_direction()
-        return
 
     # Update the cooldown values for each tile
     def decrement_cooldown(self):
@@ -232,8 +209,9 @@ class Snake:
     # Find a valid move that does not lead to a collision.        
     def find_valid_move(self, walls, enemy):            
             head_node = Node(self.head[0], self.head[1])
-            valid_moves = head_node.get_neighbors(map_size, self.traverse, walls, self.body_set, enemy.body_set)
-
+            valid_moves = [move for move in head_node.get_neighbors(map_size, self.traverse,
+                                                                    walls, self.body_set, enemy.body_set)
+                            if (move.x, move.y) not in self.illegal_moves]
             if valid_moves:
                 print("Valid moves found ", valid_moves[0])
                 return [self.head, (valid_moves[0].x, valid_moves[0].y)]
@@ -241,6 +219,12 @@ class Snake:
             else:
                 print("No valid moves found")
                 return [self.head]  # No valid move found, stay in the current position
+
+    # Reset the list of illegal moves
+    def reset_illegal_moves(self):
+        # Clear the list every few moves or under certain conditions
+        if len(self.illegal_moves):
+            self.illegal_moves.clear()
 
     # Check if the snake can move along the path
     def can_move(self, path, walls, body_set, enemybody_set):
@@ -291,6 +275,62 @@ class Snake:
             
         print("Path is invalid")
         return False
+    
+    # Determine the next move
+    def move(self, walls, food, superfood, enemy):
+        # Reset the list of illegal moves
+        self.reset_illegal_moves()
+
+        # 1. Has to see if there's food
+        #   1.1 If there's food, find a path to it
+        #   1.1.1 If there's no path to food, explore the map
+        # 2. Explore the map
+        #   2.1 Is there a valid path already in place?
+        #   2.2 If not, explore the map
+        # 3. Check if the next move leads to a dead end
+        #   3.1 If it does, mark the next move as illegal and find an alternative path
+        # 4. Repeat the process until a valid path is found
+        # 5. Update the direction
+
+        # If there's food, try finding a path to it
+        if food or superfood:
+            print("Finding path to food")
+            self.path = self.find_path_to_food(walls, food, superfood, enemy)
+
+        # If there's no food, explore the map
+        if not self.path or not self.continue_path(walls, self.body_set, enemy.body_set):
+            print("Exploring unvisited tiles")
+            self.path = self.explore_unvisited(walls, enemy)
+
+        # Check if the next move leads to a dead end
+        if self.path and len(self.path) > 1:
+            if self.is_dead_end(walls, self.body_set, enemy.body_set):
+                # Mark the next move as illegal and find an alternative path
+                self.illegal_moves.add(self.path[1])
+                print("Next move leads to a dead end, finding alternative path")
+                self.path = []
+                self.path = self.explore_unvisited(walls, enemy)
+            else:
+                print("Looking good, moving to next tile")
+                self.update_direction()
+                return
+        else:
+            print("No valid path found, avoiding collision")
+            self.path = self.find_valid_move(walls, enemy)
+            print("New path: ", self.path)
+            # Dead end detection
+            if self.path and len(self.path) > 1:
+                if self.is_dead_end(walls, self.body_set, enemy.body_set):
+                    # Mark the next move as illegal and find an alternative path
+                    self.illegal_moves.add(self.path[1])
+                    print("Next move leads to a dead end, finding alternative path")
+                    self.path = []
+                    self.path = self.explore_unvisited(walls, enemy)
+                else:
+                    print("Looking good, moving to next tile")
+                    self.update_direction()
+                    return
+
     
     def add_to_open(self, search_tree, neighbors, strategy="bfs"):
         if strategy == "bfs":
@@ -438,7 +478,7 @@ async def agent_loop(server_address="localhost:8000", agent_name="student"):
         # Get the initial state of the game
         state = json.loads(await websocket.recv())
         fps = state['fps']
-        time_limit = 0.5 * (1 / fps)# Time limit for pathfinding
+        time_limit = 0.4 * (1 / fps)# Time limit for pathfinding
         map_size = tuple(state['size'])
         walls = set()
         food = {}
@@ -512,7 +552,7 @@ def get_map_data(state, walls, food, superfood, snake, enemy):
     snake.traverse = state['traverse']
 
     # Update sight and apply cooldown for new empty tiles
-    cooldown_value = map_size[0] * map_size[1]  // snake.sight_range ** 2 * 3
+    cooldown_value = map_size[0] * map_size[1]  // snake.sight_range ** 2 * 2
     for x, y_dict in state['sight'].items():
         for y, tile in y_dict.items():
             pos = (int(x), int(y))
@@ -554,11 +594,11 @@ def get_map_data(state, walls, food, superfood, snake, enemy):
 # Display map with snake, path, food, and cooldown tiles
 def display_map(state, snake, walls, food, superfood, enemy):
     if state['traverse']:
-        bars = "O" * map_size[0] * 2
+        bars = "O" * (map_size[0] * 2 + 2)
     else:
-        bars = "X" * map_size[0] * 2 
+        bars = "X" * (map_size[0] * 2 + 2)
     
-    #print("\033[H\033[J")
+    # print("\033[H\033[J")
     print(bars) 
     
     for y in range(map_size[1]):
@@ -575,7 +615,7 @@ def display_map(state, snake, walls, food, superfood, enemy):
                     print("\033[1;32;40m██\033[0m", end="") # Body is green
             elif pos in enemy.body_set:
                 print("\033[1;34;40m██\033[0m", end="") # Enemy body is blue
-            elif pos in walls:
+            elif pos in walls: 
                 print("\033[1;37;40m██\033[0m", end="") # Walls are white
             elif pos in food:
                 print("\033[1;31;40m██\033[0m", end="") # Food is red
@@ -584,7 +624,7 @@ def display_map(state, snake, walls, food, superfood, enemy):
             elif pos in snake.path:
                 print("\033[1;35;40m██\033[0m", end="") # Path is magenta
             elif pos in snake.cooldown_map:
-                print("\033[1;30;40m██\033[0m", end="") # Cooldown tiles are black
+                print("\033[91m██\033[0m", end="")
             else:
                 print("  ", end="") # Empty tiles
         if state['traverse']:
@@ -637,4 +677,52 @@ STATE dead info:{
 STATE leaderboard:
 {'highscores': [['cerqueira-fed', 79], ['cerqueira-fed', 62], ['cerqueira-fed', 52], ['cerqueira-fed', 37], ['cerqueira-fed', 33], ['cerqueira-fed', 32], ['cerqueira-fed', 29], ['cerqueira-fed', 17], ['cerqueira-fed', 16], ['Cerqueira', 15]]}
 
+"""
+
+""" Backup code
+    def move(self, walls, food, superfood, enemy):
+        # Reset the list of illegal moves
+        self.reset_illegal_moves()
+
+        # If there's food, try finding a path to it
+        if food or superfood:
+            print("Finding path to food")
+            self.path = self.find_path_to_food(walls, food, superfood, enemy)
+        
+        if not self.path:
+            # If there's no food, explore the map
+            print("Exploring unvisited tiles")
+            self.path = self.explore_unvisited(walls, enemy)
+
+        # Check if the next move leads to a dead end
+        if self.path and len(self.path) > 1:
+            if self.is_dead_end(walls, self.body_set, enemy.body_set):
+                # Mark the next move as illegal and find an alternative path
+                self.illegal_moves.add(self.path[1])
+                print("Next move leads to a dead end, finding alternative path")
+                self.path = []
+                self.path = self.explore_unvisited(walls, enemy)
+            else:
+                print("Looking good, moving to next tile")
+                self.update_direction()
+                return
+        else:
+            print("No valid path found, avoiding collision")
+            self.path = self.find_valid_move(walls, enemy)
+            print("New path: ", self.path)
+            # Dead end detection
+            if self.path and len(self.path) > 1:
+                if self.is_dead_end(walls, self.body_set, enemy.body_set):
+                    # Mark the next move as illegal and find an alternative path
+                    self.illegal_moves.add(self.path[1])
+                    print("Next move leads to a dead end, finding alternative path")
+                    self.path = []
+                    self.path = self.explore_unvisited(walls, enemy)
+                else:
+                    print("Looking good, moving to next tile")
+                    self.update_direction()
+                    return
+
+        self.update_direction()
+        return
 """
