@@ -50,7 +50,7 @@ class Node:
         return self.x, self.y
 
     # Gets the valid neighbors of the current node
-    def get_neighbors(self, map_size, traverse, walls, body_set, enemybody_set):
+    def get_neighbors(self, map_size, traverse, walls, body_set, enemybody_set, avoid_food={}):
         neighbors = []
         for dx, dy in [(1, 0), (-1, 0), (0, 1), (0, -1)]:
             if traverse:    # Wrap around the edges
@@ -70,6 +70,11 @@ class Node:
             # Avoid body collisions
             if neighbor_pos in body_set or neighbor_pos in enemybody_set:
                 #print(f"Node at ({self.x}, {self.y}) has body neighbor at ({x}, {y})")
+                continue
+
+            # Avoid superfood
+            if neighbor_pos in avoid_food:
+                #print(f"Node at ({self.x}, {self.y}) has superfood neighbor at ({x}, {y})")
                 continue
 
             neighbors.append(Node(x, y, self, self.cost + 1))
@@ -174,37 +179,6 @@ class Snake:
 
 
     # Find what the next move should be
-    def move(self, walls, food, superfood, enemy):
-        # Reset the list of illegal moves
-        self.reset_illegal_moves()
-
-        # If there's food, try finding a path to it
-        if food or superfood:
-            print("Finding path to food")
-            self.path = self.find_path_to_food(walls, food, superfood, enemy)
-        else:
-            # If there's no food, explore the map
-            print("Exploring unvisited tiles")
-            self.path = self.explore_unvisited(walls, enemy)
-
-        # Check if the next move leads to a dead end
-        if self.path and len(self.path) > 1:
-            if self.is_dead_end(walls, self.body_set, enemy.body_set):
-                # Mark the next move as illegal and find an alternative path
-                self.illegal_moves.add(self.path[1])
-                print("Next move leads to a dead end, finding alternative path")
-                self.path = self.explore_unvisited(walls, enemy)
-            else:
-                print("Looking good, moving to next tile")
-                self.update_direction()
-                return
-        else:
-            print("No valid path found, avoiding collision")
-            self.path = self.find_valid_move(walls, enemy)
-            print("New path: ", self.path)
-
-        self.update_direction()
-        return
 
     # Update the cooldown values for each tile
     def decrement_cooldown(self):
@@ -307,6 +281,52 @@ class Snake:
         print("Path is invalid")
         return False
     
+    # Determine the next move
+    def move(self, walls, food, superfood, enemy):
+        # Reset the list of illegal moves
+        self.reset_illegal_moves()
+
+        # Pathfinding to food
+        if food or superfood:
+            print("Finding path to food")
+            self.path = self.find_path_to_food(walls, food, superfood, enemy)
+
+        # If there's no food, explore the map
+        if not self.path or not self.continue_path(walls, self.body_set, enemy.body_set):
+            print("Exploring unvisited tiles")
+            self.path = self.explore_unvisited(walls, enemy)
+
+        # Check if the next move leads to a dead end
+        if self.path and len(self.path) > 1:
+            if self.is_dead_end(walls, self.body_set, enemy.body_set):
+                # Mark the next move as illegal and find an alternative path
+                self.illegal_moves.add(self.path[1])
+                print("Next move leads to a dead end, finding alternative path")
+                self.path = []
+                self.path = self.explore_unvisited(walls, enemy)
+            else:
+                print("Looking good, moving to next tile")
+                self.update_direction()
+                return
+        else:
+            print("No valid path found, avoiding collision")
+            self.path = self.find_valid_move(walls, enemy)
+            print("New path: ", self.path)
+
+        # Dead end detection
+        if self.path and len(self.path) > 1:
+            if self.is_dead_end(walls, self.body_set, enemy.body_set):
+                # Mark the next move as illegal and find an alternative path
+                self.illegal_moves.add(self.path[1])
+                print("Next move leads to a dead end, finding alternative path")
+                self.path = []
+                self.path = self.explore_unvisited(walls, enemy)
+            else:
+                print("Looking good, moving to next tile")
+                self.update_direction()
+                return
+
+    
     def add_to_open(self, search_tree, neighbors, strategy="bfs"):
         if strategy == "bfs":
             search_tree.nodes.extend(neighbors)
@@ -322,7 +342,17 @@ class Snake:
         search_tree = SearchTree(start)
         search_tree.visited.add((start.x, start.y))
 
-        target_food = {**food, **superfood}  # Combine both food types
+        target_food = {}
+        avoid_food = {}
+
+        if self.sight_range < 4:
+            target_food = {**food, **superfood}
+        elif self.sight_range in {4,5} and not self.traverse:
+            target_food = {**food}  # Only consider food
+        elif self.sight_range == 6:
+            target_food = {**food}  # Only consider food
+            avoid_food = {**superfood}  # Avoid superfood
+
 
         while search_tree.nodes:
             current_node = search_tree.nodes.pop(0)
@@ -334,7 +364,7 @@ class Snake:
                 return current_node.get_path()  # Return path to food
 
             # Explore neighbors
-            neighbors = current_node.get_neighbors(map_size, self.traverse, walls, self.body_set, enemy.body_set)
+            neighbors = current_node.get_neighbors(map_size, self.traverse, walls, self.body_set, enemy.body_set, avoid_food)
             valid_neighbors = []
 
             for neighbor in neighbors:
@@ -448,6 +478,11 @@ async def agent_loop(server_address="localhost:8000", agent_name="student"):
         # Receive information about static game properties
         await websocket.send(json.dumps({"cmd": "join", "name": agent_name}))
 
+        # Statistics
+        global move_time, food_eaten
+        move_time = set()
+        food_eaten = {2: 0, 3: 0}
+
         global map_size, start_time, fps, time_limit, start_time
 
         # Get the initial state of the game
@@ -462,7 +497,7 @@ async def agent_loop(server_address="localhost:8000", agent_name="student"):
         snake, enemy = None, None
 
         # Get the initial map data
-        walls, food, superfood = get_map_data(state, walls, food, superfood, snake, enemy)
+        walls, food, superfood = get_map_data(state, walls, food, superfood, snake, enemy, food_eaten)
         while True:
             try:
                 # Receive the current state of the game
@@ -477,13 +512,16 @@ async def agent_loop(server_address="localhost:8000", agent_name="student"):
                 # Check if the game is over by checking if there's a body in the state
                 if 'body' not in state:
                     print("Game over.")
+
+                    print("Average move time: ", sum(move_time) / len(move_time))
+                    print("Food eaten: ", food_eaten)
                     # Display the leaderboard
                     state = json.loads(await websocket.recv())
                     print(f"Leaderboard: {state['highscores']}")
                     return
                     
                 # Update the walls, food, and superfood dictionaries
-                walls, food, superfood = get_map_data(state, walls, food, superfood, snake, enemy)
+                walls, food, superfood = get_map_data(state, walls, food, superfood, snake, enemy, food_eaten)
 
                 # Move the snake
                 snake.move(walls, food, superfood, enemy)
@@ -494,17 +532,21 @@ async def agent_loop(server_address="localhost:8000", agent_name="student"):
                 # Send the next direction
                 await websocket.send(json.dumps({"cmd": "key", "key": snake.direction}))
                 print("Time: ", time.time() - start_time, " \n\n\n")
+                move_time.add(time.time() - start_time)
                 if time.time() - start_time > 1/fps:
                     print("Time limit exceeded <%f>s" % (1/fps))
-                
+                    print("Average move time: ", sum(move_time) / len(move_time))
+                    print(f"Food eaten: {food_eaten}")
     
                 
             except websockets.exceptions.ConnectionClosedOK:
                 print("Server has disconnected.")
+                print("Average move time: ", sum(move_time) / len(move_time))
+                print(f"Food eaten: {food_eaten}")
                 return
 
 # Update map data based on initial state or current state with cooldown tracking
-def get_map_data(state, walls, food, superfood, snake, enemy):
+def get_map_data(state, walls, food, superfood, snake, enemy, food_eaten):
     # Initialize map data if it's the initial state
     if 'map' in state: 
         print("Initializing map data.")
@@ -527,7 +569,7 @@ def get_map_data(state, walls, food, superfood, snake, enemy):
     snake.traverse = state['traverse']
 
     # Update sight and apply cooldown for new empty tiles
-    cooldown_value = map_size[0] * map_size[1]  // snake.sight_range ** 2 * 3
+    cooldown_value = map_size[0] * map_size[1]  // snake.sight_range ** 2 * 1.2
     for x, y_dict in state['sight'].items():
         for y, tile in y_dict.items():
             pos = (int(x), int(y))
@@ -558,9 +600,11 @@ def get_map_data(state, walls, food, superfood, snake, enemy):
     # Remove food that has been eaten
     if tuple(snake.head) in food:
         food.pop(tuple(snake.head))
+        food_eaten[2] += 1
     elif tuple(snake.head) in superfood:
         superfood.pop(tuple(snake.head))
-
+        food_eaten[3] += 1
+        
     # Decrement cooldown for each tile
     snake.decrement_cooldown()
 
@@ -573,7 +617,7 @@ def display_map(state, snake, walls, food, superfood, enemy):
     else:
         bars = "X" * (map_size[0] * 2 + 2)
     
-    # print("\033[H\033[J")
+    print("\033[H\033[J")
     print(bars) 
     
     for y in range(map_size[1]):
@@ -590,7 +634,7 @@ def display_map(state, snake, walls, food, superfood, enemy):
                     print("\033[1;32;40m██\033[0m", end="") # Body is green
             elif pos in enemy.body_set:
                 print("\033[1;34;40m██\033[0m", end="") # Enemy body is blue
-            elif pos in walls:
+            elif pos in walls: 
                 print("\033[1;37;40m██\033[0m", end="") # Walls are white
             elif pos in food:
                 print("\033[1;31;40m██\033[0m", end="") # Food is red
@@ -599,7 +643,7 @@ def display_map(state, snake, walls, food, superfood, enemy):
             elif pos in snake.path:
                 print("\033[1;35;40m██\033[0m", end="") # Path is magenta
             elif pos in snake.cooldown_map:
-                print("\033[1;30;40m██\033[0m", end="") # Cooldown tiles are black
+                print("\033[91m██\033[0m", end="")
             else:
                 print("  ", end="") # Empty tiles
         if state['traverse']:
@@ -620,5 +664,5 @@ def display_map(state, snake, walls, food, superfood, enemy):
 loop = asyncio.get_event_loop()
 SERVER = os.environ.get("SERVER", "localhost")
 PORT = os.environ.get("PORT", "8000")
-NAME = os.environ.get("NAME", "Student")
+NAME = os.environ.get("NAME", "Cerqueira")
 loop.run_until_complete(agent_loop(f"{SERVER}:{PORT}", NAME))
