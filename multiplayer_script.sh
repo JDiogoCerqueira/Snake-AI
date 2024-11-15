@@ -14,7 +14,7 @@ gnome-terminal -- bash -c "python3 student_107322.py; exec bash" &
 
 sleep 1
 
-gnome-terminal -- bash -c "python3 student_76758.py; exec bash" &
+gnome-terminal -- bash -c "python3 student.py; exec bash" &
 
 sleep 330
 
