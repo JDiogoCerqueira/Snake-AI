@@ -210,9 +210,9 @@ def no_traverse_search(map_size, body, map_walls, current_direction, previous_ve
     }
     
     if 20>len(body)>10:
-        depth_body_size = (int)(len(body)*0.5)
+        depth_body_size = (int)(len(body)*0.7)
     elif len(body)>20:
-        depth_body_size = (int)(len(body)*0.3)
+        depth_body_size = (int)(len(body)*0.5)
     else:
         depth_body_size = 4
 
@@ -283,8 +283,6 @@ async def agent_loop(server_address="localhost:8000", agent_name="student"):
         counter_right_steps = 0
         current_position = ()
         search_target_position = (0,0)
-        previous_horizontal_direction = None
-        previous_vertical_direction = None
         current_direction = "d"
         previous_horizontal_direction = "d"
         previous_vertical_direction = "s"
@@ -383,14 +381,14 @@ async def agent_loop(server_address="localhost:8000", agent_name="student"):
                         if body:
                             if isgoingdown(body[0], body, map_size):
                                 current_direction = "s"
-                                previous_vertical_direction = "s"
+                                previous_vertical_direction = "w"
                                 counter_down_steps += 1
                                 counter_right_steps = 0
                                 get_current_position = False
                                 
                             if isgoingright(body[0], body, map_size):
                                 current_direction = "d"
-                                previous_horizontal_direction = "d"
+                                previous_horizontal_direction = "a"
                                 counter_right_steps += 1
                                 counter_down_steps = 0
                                 if not get_current_position:
@@ -401,7 +399,7 @@ async def agent_loop(server_address="localhost:8000", agent_name="student"):
                             if isgoingleft(body[0], body, map_size):
                                 current_direction = "a"
                                 counter_right_steps = 0
-                                previous_horizontal_direction = "a"
+                                previous_horizontal_direction = "d"
                                 counter_down_steps = 0
                                 get_current_position = False
                                 
@@ -409,7 +407,7 @@ async def agent_loop(server_address="localhost:8000", agent_name="student"):
                                 counter_down_steps = 0
                                 counter_right_steps = 0
                                 current_direction = "w"
-                                previous_vertical_direction = "w"
+                                previous_vertical_direction = "s"
                                 get_current_position = False
                
                         key = traverse_search(map_size, body, sight_range, counter_down_steps, current_direction, enemy_body, counter_right_steps)
@@ -446,19 +444,19 @@ async def agent_loop(server_address="localhost:8000", agent_name="student"):
                         if body:
                             if isgoingdown(body[0], body, map_size):
                                 current_direction = "s"
-                                previous_vertical_direction = "s"
+                                previous_vertical_direction = "w"
                                 
                             if isgoingright(body[0], body, map_size):
                                 current_direction = "d"
-                                previous_horizontal_direction = "d"
+                                previous_horizontal_direction = "a"
                             
                             if isgoingleft(body[0], body, map_size):
                                 current_direction = "a"
-                                previous_horizontal_direction = "a"
+                                previous_horizontal_direction = "d"
                                 
                             if isgoingup(body[0], body, map_size):
                                 current_direction = "w"
-                                previous_vertical_direction = "w"
+                                previous_vertical_direction = "s"
                             key = no_traverse_search(map_size, body, map_walls, current_direction, previous_vertical_direction, previous_horizontal_direction,enemy_body)
 
                     
@@ -497,5 +495,5 @@ async def agent_loop(server_address="localhost:8000", agent_name="student"):
 loop = asyncio.get_event_loop()
 SERVER = os.environ.get("SERVER", "localhost")
 PORT = os.environ.get("PORT", "8000")
-NAME = os.environ.get("NAME", "student") 
+NAME = os.environ.get("NAME", "Marujo") 
 loop.run_until_complete(agent_loop(f"{SERVER}:{PORT}", NAME))
