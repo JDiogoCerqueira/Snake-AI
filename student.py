@@ -64,7 +64,7 @@ class Node:
             return abs(self.x - goal[0]) + abs(self.y - goal[1])
     
     # Get neighbors of the current node
-    def get_neighbors(self, traverse: bool, avoid_food: Dict[Tuple[int, int], int] = {}
+    def get_neighbors(self, traverse: bool, blocked: Dict[Tuple[int, int], int] = {}
                       ) -> List[Tuple[int, int]]:
         neighbors = []
         for dx, dy in [(1, 0), (-1, 0), (0, 1), (0, -1)]:
@@ -82,7 +82,7 @@ class Node:
             if (not traverse and neighbor_pos in walls) or \
                neighbor_pos in snake.body_set or \
                neighbor_pos in snake.enemy_body_set or \
-               neighbor_pos in avoid_food:
+               neighbor_pos in blocked:
                 continue
                 
             neighbors.append((x, y))
@@ -125,9 +125,8 @@ class Snake:
         self.name: str = name                               # Snake name
         self.body: List[List[int]] = [body]                 # Snake body
         self.direction: str = DIRECTIONS['RIGHT']           # Initial direction
-        self.score: int = 0                                 # Score
-        self.alive: bool = True                             # Snake is alive
-        self.sight_range: int = 3                           # Sight range
+        self.sight_range: int = 2                           # Sight range
+        self.steps: int = 0                                 # Steps taken
         self.path: List[Tuple[int, int]] = []               # Path to follow
         self.cached_path: List[Tuple[int, int]] = []        # Cached path
         self.traverse: bool = True                          # Traverse mode
@@ -171,15 +170,52 @@ class Snake:
     def remove_enemy_body(self, pos: Tuple[int, int]):
         self.enemy_positions_age.pop(pos)
         
-    # Check if the current path leads to a dead-end
+    def flood_fill(self, start: Tuple[int, int], map_copy: List[List[int]]) -> bool:
+        """
+        Flood fill that checks if enough contiguous space is available from the start position.
+        Returns True if there's enough space for the snake to move.
+        """
+        stack = [start]
+        visited = {start}
+        open_space_count = 0
+
+        while stack:
+            x, y = stack.pop()
+            open_space_count += 1
+
+            # Check neighbors
+            for dx, dy in [(1, 0), (-1, 0), (0, 1), (0, -1)]:
+                if self.traverse:
+                    nx, ny = (x + dx) % map_size[0], (y + dy) % map_size[1]
+                else:
+                    nx, ny = x + dx, y + dy
+                    if nx < 0 or nx >= map_size[0] or ny < 0 or ny >= map_size[1]:
+                        continue
+
+                next_pos = (nx, ny)
+                # If the cell is empty and not visited, add it to the stack
+                if map_copy[nx][ny] == 0 and next_pos not in visited:
+                    visited.add(next_pos)
+                    stack.append(next_pos)
+
+        # Return True if the flood-filled area is large enough for the snake
+        required_space = len(self.body)
+        if open_space_count < required_space:
+            print(f"Dead end detected! Available space: {open_space_count}, Required: {required_space}")
+            
+        return open_space_count >= required_space
+
     def is_dead_end(self) -> bool:
-        # If path is invalid or too short, it's not a dead end
+        """
+        Checks if the current path leads to a dead-end.
+        """
         if not self.path or len(self.path) < 2:
             return False
         
+        # Create map copy with obstacles
         map_copy = [[0] * map_size[1] for _ in range(map_size[0])]
         
-        # Copy the map with walls and body
+        # Mark obstacles on map
         if not self.traverse:
             for x, y in walls: 
                 map_copy[x][y] = 1
@@ -188,40 +224,8 @@ class Snake:
         for x, y in self.enemy_body_set:
             map_copy[x][y] = 1
 
-        # Perform flood fill from the next position
+        # Check from next position in path
         return not self.flood_fill(self.path[1], map_copy)
-
-    # Perform flood fill to check if there is any open space reachable from start
-    # If the flood area is lesser than the snake size, we can't go there
-    # Flood starts at the end of the path
-    def flood_fill(self, start: Tuple[int, int],
-                   map_copy: List[List[int]]) -> bool:
-        
-        stack = [start]
-        visited = set()
-        visited.add(start)      # Marca a posição inicial como visitada
-        open_space_count = 0    # Conta a quantidade de células livres
-
-        while stack:
-            x, y = stack.pop()
-            open_space_count += 1
-
-            # Check neighbors
-            for dx, dy in [(1, 0), (-1, 0), (0, 1), (0, -1)]:
-                nx, ny = x + dx, y + dy
-                if self.traverse:
-                    nx, ny = nx % map_size[0], ny % map_size[1]
-                else:
-                    if nx < 0 or nx >= map_size[0] or ny < 0 or ny >= map_size[1]:
-                        continue
-
-                # If the cell is empty and not visited, add it to the stack
-                if map_copy[nx][ny] == 0 and (nx, ny) not in visited:
-                    visited.add((nx, ny))
-                    stack.append((nx, ny))
-
-        # Retorna True se o espaço livre é suficiente para o corpo do snake
-        return open_space_count >= len(self.body)
 
     # Update the cooldown values for each tile
     def decrement_cooldown(self, food_eaten: bool = False):
@@ -284,63 +288,71 @@ class Snake:
             self.illegal_moves.clear()
 
     # Check if the snake can move along the path
-    def can_move(self) -> bool:
+    def can_continue(self) -> bool:
+        t0 = time.time()
+        
+        # No path to validate
+        if not self.path:
+            print("No path to validate")
+            return False
+            
+        # Single position path
+        if len(self.path) == 1:
+            print("Reached end of path")
+            return False
+
+        # Multi-position path validation
+        # 1. Check if head is at start of path
+        if tuple(self.head) != self.path[0]:
+            print(f"Head is not at the start of the path! Head: {self.head}, Path start: {self.path[0]}")
+            return False
+            
+        # 2. Check if next position is a valid neighbor
+        head_neighbors = Node(self.head[0], self.head[1]).get_neighbors(self.traverse)
+        if self.path[1] not in head_neighbors:
+            print(f"Next position is not a neighbor! Next: {self.path[1]}, Valid neighbors: {head_neighbors}")
+            return False
+
+        # 3. Validate each step in the path
         curr_tile = tuple(self.path[0])
-    
         for i in range(1, len(self.path)):
             next_tile = tuple(self.path[i])
 
-            # Current tile can't traverse to the next tile
+            # Check traversal constraints
             if not self.traverse:
                 if next_tile in walls:
+                    print(f"Path hits wall at {next_tile}")
                     return False
-                # Current tile in an edge and next tile is out of bounds
-                if curr_tile[0] == 0 and next_tile[0] == map_size[0] - 1:
-                    return False
-                if curr_tile[0] == map_size[0] - 1 and next_tile[0] == 0:
-                    return False
-                if curr_tile[1] == 0 and next_tile[1] == map_size[1] - 1:
-                    return False
-                if curr_tile[1] == map_size[1] - 1 and next_tile[1] == 0:
+                # Check edge crossing in non-traverse mode
+                if curr_tile[0] == 0 and next_tile[0] == map_size[0] - 1 or \
+                curr_tile[0] == map_size[0] - 1 and next_tile[0] == 0 or \
+                curr_tile[1] == 0 and next_tile[1] == map_size[1] - 1 or \
+                curr_tile[1] == map_size[1] - 1 and next_tile[1] == 0:
+                    print(f"Invalid edge crossing from {curr_tile} to {next_tile}")
                     return False
             else:
-                # In traverse mode, check if movement is to adjacent tile or valid edge crossing
+                # In traverse mode, verify movement is to adjacent tile or valid edge crossing
                 dx = min((next_tile[0] - curr_tile[0]) % map_size[0], 
                         (curr_tile[0] - next_tile[0]) % map_size[0])
                 dy = min((next_tile[1] - curr_tile[1]) % map_size[1],
                         (curr_tile[1] - next_tile[1]) % map_size[1])
-                if dx + dy != 1:  # Movement must be to adjacent tile (including edge wrapping)
+                if dx + dy != 1:
+                    print(f"Invalid movement from {curr_tile} to {next_tile}")
                     return False
 
-            # Current tile is a body or enemy body
-            if next_tile in self.body_set or next_tile in self.enemy_body_set:
+            # Check for collisions
+            if next_tile in self.body_set:
+                print(f"Path collides with own body at {next_tile}")
+                return False
+            if next_tile in self.enemy_body_set:
+                print(f"Path collides with enemy at {next_tile}")
                 return False
 
-            # Iterate to the next tile
             curr_tile = next_tile
 
+        print(f"Path validation took {(time.time() - t0)*1000:.4f}ms")
+        print("Path is valid and can be continued")
         return True
-
-    # Check if the previous exploration path is still valid
-    def continue_path(self) -> bool:
-        # 1. Path has valid proportions
-        # 2. Head is at the start of the path
-        # 3. Check if the path is blocked
-
-        # Check if the path is valid
-        if self.path and len(self.path) > 1:        # 1.
-            if tuple(self.head) == self.path[0]:    # 2.
-                for i in range(1, len(self.path)):
-                    if self.can_move():             # 3.
-                        continue
-                    print("Path blocked at ", self.path[i-1], self.path[i])
-                    return False
-                print("Path is still valid")
-                return True
-            print("Head is not at the start of the path ", tuple(self.head), self.path[0])
-            
-        print("Path is invalid")
-        return False
     
     # Determine the next move
     def move(self):
@@ -358,7 +370,7 @@ class Snake:
                 self.path = self.cached_path    # Restore the cached path
 
         # If there's no path to follow, find a new one
-        if not self.continue_path():
+        if not self.can_continue():
             print("Exploring unvisited tiles")
             self.path = self.explore_unvisited_cooldown_based()
 
@@ -367,7 +379,7 @@ class Snake:
             # Mark the next move as illegal and find an alternative path
             self.illegal_moves.add(self.path[-1])
             print(f"Dead end detected, illegal moves ({len(self.illegal_moves)}): {self.illegal_moves}")
-            self.path = self.explore_unvisited()
+            self.path = self.explore_unvisited_cooldown_based()
             if not self.path or len(self.path) < 2:
                 print("Stuck in a dead end")
                 break
@@ -400,16 +412,15 @@ class Snake:
         avoid_food: Dict[Tuple[int, int], int] = {}     # {food_pos: food_type}
         
         # Determine which food to target based on sight range
-        if self.sight_range < 4:        # Eat everything
+        if self.sight_range < 6 \
+        or not self.traverse \
+        or self.steps > 2000:        # Target both
             target_food = {**food, **superfood}
-        elif self.sight_range in {4, 5} \
-            and not self.traverse:      # Ignore superfood
-            target_food = {**food}
-        elif self.sight_range == 6:     # Eat food only
+        elif self.sight_range == 6: # Eat food only
             target_food = {**food}
             avoid_food = {**superfood}
 
-        # No food to target        
+        # No food to target
         if not target_food:
             return []
         
@@ -425,84 +436,6 @@ class Snake:
                 shortest_length = len(path)
         
         return shortest_path
-
-    # Explore unvisited or least-recently visited tiles based on cooldown values, prioritizing zero cooldown
-    def explore_unvisited(self) -> Optional[List[Tuple[int, int]]]: # Optional means it can return None
-        time_to_explore = time.time()
-        
-        start = Node(self.head[0], self.head[1])
-        search_tree = SearchTree(start)
-        search_tree.visited.add((start.x, start.y))
-
-        best_path = []
-        lowest_cooldown = float('inf')
-        max_distance = 0    # Furthest distance from a cooldown zone
-
-        visited = set()     # Keep track of visited nodes
-        while search_tree.nodes:
-            current_node = search_tree.nodes.pop(0)
-            current_pos = (current_node.x, current_node.y)
-
-            # Check if the time limit has been reached
-            if time.time() - frame_start_time > time_limit:
-                break
-
-            # Skip already visited nodes
-            if current_pos in visited:
-                continue
-
-            visited.add(current_pos)
-
-            # Get cooldown value for the current position
-            cooldown = self.cooldown_map.get(current_pos, 0)
-
-            # Get the distance from the current position to the nearest cooldown zone
-            distance = min([abs(current_pos[0] - x) + abs(current_pos[1] - y) for x, y in self.cooldown_map.keys()]) if self.cooldown_map else 0
-
-            # Look for tiles with lowest cooldown and furthest distance from cooldown zones
-            if cooldown < lowest_cooldown or (cooldown == lowest_cooldown and distance > max_distance):
-                best_path = current_node.get_path()
-                lowest_cooldown = cooldown
-                max_distance = distance
-
-            # Count the number of unexplored blocks in the path
-            unexplored_count = sum(1 for pos in best_path if pos not in self.cooldown_map)
-
-            # Stop the search if the limit is reached
-            if unexplored_count > self.unexplored_limit:
-                break
-
-            # Explore neighbors
-            neighbors = current_node.get_neighbors(self.traverse)
-            valid_neighbors = []
-
-            for x, y in neighbors:  # neighbors are now tuples of (x,y)
-                neighbor_pos = (x, y)
-
-                # Skip visited nodes
-                if neighbor_pos in search_tree.visited:
-                    continue
-
-                # Skip illegal moves
-                if neighbor_pos in self.illegal_moves:
-                    continue
-                
-                # Create a Node object for the neighbor
-                neighbor_node = Node(x, y, current_node)
-                
-                # Add valid neighbors to the search tree
-                valid_neighbors.append(neighbor_node)
-                search_tree.visited.add(neighbor_pos)
-
-            self.add_to_open(search_tree, valid_neighbors, "bfs")
-
-        if best_path:
-            print("Path found to unvisited tiles: ", best_path)
-            print("Time to explore: ", time.time() - time_to_explore)
-            return best_path
-        print("No path found to unvisited tiles")
-        print("Time to explore: ", time.time() - time_to_explore)
-        return []
 
     # A* search algorithm
     def astar_search_food(self, start_pos: Tuple[int, int], goal_pos: Tuple[int, int],
@@ -588,7 +521,41 @@ class Snake:
         if not valid_moves:
             print("No valid initial moves available")
             return []
+        max_cooldown = float('-inf')
+        def get_score(current: Type['Node'], cooldown_positions: Set[Tuple[int, int]], max_cooldown: int) -> float:
+            discovery_score = len(new_tiles) / (self.sight_range + 1)
+            print(f"Node: {current.position}, Discovery: {discovery_score:.3f}")
+            safety_score = 1.0
+            if self.enemy_body_set:
+                safety_score = min(abs(current.x - ex) + abs(current.y - ey) 
+                                    for ex, ey in self.enemy_body_set) / max_distance
+            cooldown_score = 1.0
+            if current_pos in cooldown_positions:
+                cooldown_score = 0.0
+            elif cooldown_positions:
+                cooldown_sum = sum(self.cooldown_map.get(pos, 0) \
+                    for pos in current.get_visible_neighbors(self.sight_range, self.traverse))   # Sum of cooldown values for visible neighbors
+                max_cooldown = cooldown_value \
+                    if cooldown_sum > max_cooldown else max_cooldown        # Normalize cooldown sum for max cooldown found
+                cooldown_score = 1 - (cooldown_sum / max_cooldown)        # Inverse cooldown score
 
+            path_length = len(current.get_path())
+            length_score = (path_length / self.unexplored_limit)
+            body_distance = min(abs(current.x - bx) + abs(current.y - by) 
+                                for bx, by in self.body_set) if not self.traverse \
+                                else min((current.x - bx) % map_size[0] + (current.y - by) % map_size[1]
+                                        for bx, by in self.body_set)
+            body_penalty = 1.0 if body_distance <= self.sight_range else 0.0
+
+            # Calculate final weighted score
+            score = (0
+                + 0.80 * discovery_score 
+                + 0.15 * safety_score 
+                + 0.40 * cooldown_score 
+                - 0.10 * length_score 
+                - 0.3 * body_penalty)
+            return score
+        
         # Initialize exploration tracking
         start_node = Node(self.head[0], self.head[1])
         seen_positions = set(start_node.get_visible_neighbors(self.sight_range, self.traverse))
@@ -610,7 +577,7 @@ class Snake:
                 break
 
             # Get the node with the highest score
-            _, current = heapq.heappop(open_nodes)
+            _, current = heapq.heappop(open_nodes)  # _ is where the score would be stored
             current_pos = current.position
 
             # Calculate newly visible area from this position
@@ -623,31 +590,10 @@ class Snake:
                 seen_positions.update(new_tiles)
 
                 # Calculate score components
-                discovery_score = len(new_tiles) / (self.sight_range + 1)
-                safety_score = 1.0
-                if self.enemy_body_set:
-                    safety_score = min(abs(current.x - ex) + abs(current.y - ey) 
-                                        for ex, ey in self.enemy_body_set) / max_distance
-                cooldown_score = 1.0
-                if current_pos in cooldown_positions:
-                    cooldown_score = 0.0
-                elif cooldown_positions:
-                    cooldown_score = min(abs(current.x - cx) + abs(current.y - cy) 
-                                            for cx, cy in cooldown_positions) / max_distance
-                path_length = len(current.get_path())
-                length_score = (path_length / self.unexplored_limit)
-                body_distance = min(abs(current.x - bx) + abs(current.y - by) 
-                                    for bx, by in self.body_set) if not self.traverse \
-                                    else min((current.x - bx) % map_size[0] + (current.y - by) % map_size[1]
-                                            for bx, by in self.body_set)
-                body_penalty = 1.0 if body_distance <= self.sight_range else 0.0
-
-                # Calculate final weighted score
-                score = (0.30 * discovery_score + 0.05 * safety_score + 0.40 * cooldown_score + 
-                            0.25 * length_score - 0.3 * body_penalty)
+                score = get_score(current, cooldown_positions, max_cooldown)
 
                 # Update best path if better score found
-                if score > best_score and path_length > 1:
+                if score > best_score and len(current.get_path()) > 1:
                     best_score = score
                     best_path = current.get_path()
 
@@ -664,29 +610,7 @@ class Snake:
                 neighbor = Node(next_pos[0], next_pos[1], current)
 
                 # Calculate score for the neighbor
-                pos_visible = set(neighbor.get_visible_neighbors(self.sight_range, self.traverse))
-                new_tiles = pos_visible - seen_positions
-                discovery_score = len(new_tiles) / (self.sight_range + 1)
-                safety_score = 1.0
-                if self.enemy_body_set:
-                    safety_score = min(abs(neighbor.x - ex) + abs(neighbor.y - ey) 
-                                        for ex, ey in self.enemy_body_set) / max_distance
-                cooldown_score = 1.0
-                if next_pos in cooldown_positions:
-                    cooldown_score = 0.0
-                elif cooldown_positions:
-                    cooldown_score = min(abs(neighbor.x - cx) + abs(neighbor.y - cy) 
-                                            for cx, cy in cooldown_positions) / max_distance
-                path_length = len(neighbor.get_path())
-                length_score = (path_length / self.unexplored_limit)
-                body_distance = min(abs(neighbor.x - bx) + abs(neighbor.y - by) 
-                                    for bx, by in self.body_set) if not self.traverse \
-                                    else min((neighbor.x - bx) % map_size[0] + (neighbor.y - by) % map_size[1]
-                                            for bx, by in self.body_set)
-                body_penalty = 1.0 if body_distance <= self.sight_range else 0.0
-
-                score = (0.30 * discovery_score + 0.05 * safety_score + 0.40 * cooldown_score + 
-                            0.25 * length_score - 0.3 * body_penalty)
+                score = get_score(neighbor, cooldown_positions, max_cooldown)
 
                 heapq.heappush(open_nodes, (-score, neighbor))
                 closed_positions.add(next_pos)
@@ -776,11 +700,7 @@ async def agent_loop(server_address="localhost:8000", agent_name="student"):
                         output_text += '\n'.join(padding)
                     print(output_text)
                 output.close()
-
-
                 
-
-
 # Global variables
 # Map-related globals
 walls: Set[Tuple[int, int]]                         # Set of wall positions
@@ -820,7 +740,7 @@ def initialize_globals(state: Dict[str, Any]):
     food = {}
     superfood = {}
     snake = None
-    cooldown_value = map_size[0] * map_size[1]
+    cooldown_value = map_size[0] * map_size[1] 
 
 # Update move statistics
 def update_move_statistics(move_duration: float):
@@ -884,7 +804,7 @@ def display_map(state: Dict[str, Any]):
     
     print(bars)
     print(f"Snake {state['name']} - T[{state['traverse']}] Score: {state['score']} Size: {snake.length}")
-    print(f"Steps: {state['step']} - Sig_Range: {state['range']} - Cooldown: {cooldown_value}")
+    print(f"Steps: {state['step']} - Sig_Range: {state['range']} - Cooldown: {cooldown_value // (snake.sight_range * 2 + 1)}")
     print(f"Path: {snake.path}")
     print(f"Body: {snake.body}")
     print(f"Food: {food} - Superfood: {superfood} - Eaten: {food_eaten}")
@@ -917,58 +837,59 @@ def handle_new_state(state: Dict[str, Any]) -> bool:
     if state.keys() == {'players', 'step', 'timeout', 'ts', 'name', 'body', 'sight', 'score', 'range', 'traverse'}:
         snake.update_body(state['body'])
         snake.traverse = state['traverse']
-        
+        snake.sight_range = state['range']
+        snake.steps = state['step']
         # Initialize/update seen positions for this step
         seen_positions = set()
-        
-        # Update sight range cooldown value
-        cooldown_value = map_size[0] * map_size[1] // snake.sight_range ** 2 * 1.2
 
-        # Reset food eaten flag
+        # Track enemy positions we see this frame
+        current_enemy_positions = set()
+
+        cooldown = cooldown_value // (snake.sight_range * 2 + 1)
         # Handle sight data: update cooldown map, food, superfood, and enemy body
         for x, y_dict in state['sight'].items():
             for y, tile in y_dict.items():
                 pos = (int(x), int(y))
                 seen_positions.add(pos)
-                snake.cooldown_map[pos] = cooldown_value    # Set initial cooldown value
+                snake.cooldown_map[pos] = cooldown
 
                 # Update game state based on what we see
-                if tile == TILES['FOOD']:               # Food
+                if tile == TILES['FOOD']:
                     food[pos] = tile
-                elif tile == TILES['SUPERFOOD']:        # Superfood
+                elif tile == TILES['SUPERFOOD']:
                     superfood[pos] = tile
-                elif tile == TILES['SNAKE_BODY']\
-                    and pos not in snake.body_set:      # Enemy body
-                    snake.add_enemy_body(pos, state['step'])
+                elif tile == TILES['SNAKE_BODY']:
+                    if pos not in snake.body_set:
+                        snake.add_enemy_body(pos, state['step'])
+                        current_enemy_positions.add(pos)
+                        snake.path = []  # Reset path if we see an enemy body
                     if pos in food:
                         food.pop(pos)
+                        update_food_statistics(TILES['FOOD'])
+                        snake.decrement_cooldown(food_eaten=True)
                     if pos in superfood:
                         superfood.pop(pos)
-                elif tile == TILES['EMPTY']:            # Empty tile
+                        update_food_statistics(TILES['SUPERFOOD'])
+                        snake.decrement_cooldown(food_eaten=True)
+                elif tile == TILES['EMPTY']:
                     if pos in snake.enemy_body_set:
                         snake.remove_enemy_body(pos)
                     if pos in food:
                         food.pop(pos)
+                        snake.decrement_cooldown(food_eaten=True)
                     if pos in superfood:
                         superfood.pop(pos)
-                elif tile == TILES['WALL']:             # Wall
+                        snake.decrement_cooldown(food_eaten=True)
+                elif tile == TILES['WALL']:
                     if pos in snake.enemy_body_set:
                         snake.remove_enemy_body(pos)
-        
-        # Update enemy body positions
-        snake.update_enemy_positions_age(state['step'])
 
-        # Handle food interaction: remove food, update statistics, and decrement cooldown
-        if food.pop(tuple(snake.head), None):
-            update_food_statistics(TILES['FOOD'])
-            snake.decrement_cooldown(food_eaten=True)
-        elif superfood.pop(tuple(snake.head), None):
-            update_food_statistics(TILES['SUPERFOOD'])
-            snake.decrement_cooldown(food_eaten=True)
-        else:
-            snake.decrement_cooldown(food_eaten=False)
-            
+        # Update enemy body positions age for positions outside our vision
+        snake.update_enemy_positions_age(state['step'])
         
+        # Remove enemy body positions that we no longer see
+        snake.decrement_cooldown()
+
         return True
     
     # Game over states
