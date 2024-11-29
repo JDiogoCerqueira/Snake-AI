@@ -4,6 +4,11 @@ from collections import deque
 from .spritesheet import SpriteSheet, CELL_SIZE
 from .common import Directions, Snake, Food, Stone, ScoreBoard, get_direction
 
+SNAKE_SPRITESHEETS = {
+    1: "data/snake-graphics.png",
+    2: "data/snake-graphics-bw.png",
+    3: "data/tilemap.png"
+}
 
 class GameStateSprite(pygame.sprite.Sprite):
     def __init__(self, player: Snake, pos: int, WIDTH, HEIGHT, SCALE):
@@ -171,10 +176,13 @@ class FoodSprite(pygame.sprite.Sprite):
 
 
 class SnakeSprite(pygame.sprite.Sprite):
-    def __init__(self, snake: Snake, WIDTH, HEIGHT, SCALE):
+    def __init__(self, snake: Snake, WIDTH, HEIGHT, SCALE, n):
         super().__init__()
 
-        SNAKE_SPRITESHEET = SpriteSheet("data/snake-graphics.png")
+        if n==1:
+            SNAKE_SPRITESHEET = SpriteSheet(SNAKE_SPRITESHEETS[1])
+        else:
+            SNAKE_SPRITESHEET = SpriteSheet(SNAKE_SPRITESHEETS[2])
 
         self.snake = snake
         self.HEIGHT = HEIGHT
