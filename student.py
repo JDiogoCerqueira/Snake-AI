@@ -1,5 +1,6 @@
 import asyncio, json, os, time, websockets, heapq
 from typing import List, Tuple, Dict, Set, Any, Type, Optional, Union
+from datetime import datetime, timezone
 
 # TODO LIST
 # Mark unreachable foods that are on dead ends until traversal changes
@@ -19,6 +20,7 @@ COLORS = {
         'super': '\033[1;33;40m██\033[0m',  # yellow
         'path':  '\033[1;35;40m██\033[0m',  # magenta
         'cool':  '\033[91m██\033[0m',       # light red
+        'narrow':'\033[1;30;40m██\033[0m',  # dark grey
         'empty': '  '
     }
 
@@ -139,6 +141,7 @@ class Node:
 class Snake:
     def __init__(self, name: str, body: List[List[int]] = [-1, -1]):
         self.name: str = name                               # Snake name
+        self.score: int = 0                                 # Snake score
         self.body: List[List[int, int]] = body              # Snake body
         self.direction: str = DIRECTIONS['RIGHT']           # Initial direction
         self.sight_range: int = 2                           # Sight range
@@ -147,10 +150,11 @@ class Snake:
         self.cached_path: List[Tuple[int, int]] = []        # Cached path
         self.traverse: bool = True                          # Traverse mode
         self.cooldown_map: Dict[Tuple[int, int], int] = {}  # {pos: cooldown}
-        self.unexplored_limit: int = 200                    # Limit of unexplored tiles
+        self.unexplored_limit: int = 100                    # Limit of unexplored tiles
         self.illegal_moves: Set[Tuple[int, int]] = set()    # Set of illegal moves
         self.enemy_positions_age: \
                 Dict[Tuple[int, int], int] = {}             # {pos: age}
+        self.enemy_head: Tuple[int, int] = ()               # Enemy head position
         self.target_food: Dict[Tuple[int, int], int] = {}   # {pos: type}
         self.avoid_food: Dict[Tuple[int, int], int] = {}    # {pos: type}
         self.unreachable_food: Dict[Tuple[int, int],\
@@ -180,6 +184,53 @@ class Snake:
     def mark_unreachable_food(self, food_pos: Tuple[int, int], is_traversable: bool):
         self.unreachable_food[food_pos] = (is_traversable, self.steps)
 
+    # Stear the snake away from parallel movement with the enemy
+    def avoid_parallel_movement(self):
+        # Only proceed if we have enemy body positions
+        if not self.enemy_body_set:
+            return
+
+        head = tuple(self.head)
+        
+        # Limit the number of segments checked to the smaller of 5 or the lengths of both snake bodies
+        num_segments_to_check = min(5, len(self.body), len(self.enemy_body_set))
+        if num_segments_to_check < 1 or self.enemy_head and num_segments_to_check == 2 or \
+            num_segments_to_check > 2:
+            return
+        
+        distances = []
+        for i in range(num_segments_to_check):
+            body_segment = self.body[i]
+            # Calculate minimum distance to the enemy body for this segment
+            min_distance = min(
+                Node(body_segment[0], body_segment[1]).manhattan_distance(enemy_pos, self.traverse)
+                for enemy_pos in self.enemy_body_set
+            )
+            distances.append(min_distance)
+
+        # If all distances are greater than the sight range, exit early
+        if all(d > self.sight_range for d in distances):
+            return
+        
+        # Check if all distances are the same
+        if len(set(distances)) == 1:
+            # Identify valid moves
+            valid_moves = Node(head[0], head[1]).get_neighbors(
+                self.traverse, blocked=self.body_set.union(self.enemy_body_set)
+            )
+            
+            if valid_moves:
+                # Find the move that maximizes distance from the enemy head
+                furthest_move = max(
+                    valid_moves,
+                    key=lambda move: Node(move[0], move[1]).manhattan_distance(self.enemy_head, self.traverse)
+                )
+                
+                # Update illegal moves with all but the furthest move
+                self.illegal_moves.update(move for move in valid_moves if move != furthest_move)
+            
+        print(f"Parallel movement avoidance: {self.illegal_moves}")
+
     # Check if food is reachable based on the current traversal state
     def is_food_reachable(self, food_pos: Tuple[int, int]) -> bool:
         if food_pos not in self.unreachable_food:
@@ -208,21 +259,27 @@ class Snake:
     # Remove the enemy body from the enemy_positions_age dictionary
     def remove_enemy_body(self, pos: Tuple[int, int]):
         self.enemy_positions_age.pop(pos)
-        
+       
     # Flood fill that checks if enough contiguous space is available from the start position.
-    def flood_fill(self, start: Tuple[int, int]) -> Tuple[bool, int]:
-        stack = [start]
+    def flood_fill(self, start: Tuple[int, int]) -> Tuple[bool, int, int]:
+        """
+        Enhanced flood fill that considers accessibility and tight spaces.
+        Returns: (is_accessible, total_space, accessible_space)
+        """
+        stack = [Node(start[0], start[1])]
         visited = {start}
-        open_space_count = 0
+        total_space = 0
+        accessible_space = 0
+        narrow_corridors = set()
+        dead_tiles = set()
         
         # Create map copy with obstacles
         map_copy = [[0] * map_size[1] for _ in range(map_size[0])]
         
         # Mark obstacles on map
-        # Superfood target might change the traversability 
         is_superfood_target = self.path and tuple(self.path[-1]) in superfood if self.path else False
-        traversabilty = self.traverse if self.traverse and not is_superfood_target else False
-        if not traversabilty:
+        traversability = self.traverse if self.traverse and not is_superfood_target else False
+        if not traversability:
             for x, y in walls: 
                 map_copy[x][y] = 1
         for x, y in self.body_set:
@@ -231,37 +288,52 @@ class Snake:
             map_copy[x][y] = 1
 
         while stack:
-            x, y = stack.pop()
-            open_space_count += 1
+            current = stack.pop()
+            pos = current.position
+            total_space += 1
 
-            # Check neighbors
-            for dx, dy in [(1, 0), (-1, 0), (0, 1), (0, -1)]:
-                if self.traverse:
-                    nx, ny = (x + dx) % map_size[0], (y + dy) % map_size[1]
-                else:
-                    nx, ny = x + dx, y + dy
-                    if nx < 0 or nx >= map_size[0] or ny < 0 or ny >= map_size[1]:
-                        continue
+            free_neighbors = sum(1 for _,_ in current.get_neighbors(traversability))
 
-                next_pos = (nx, ny)
-                # If the cell is empty and not visited, add it to the stack
-                if map_copy[nx][ny] == 0 and next_pos not in visited:
-                    visited.add(next_pos)
-                    stack.append(next_pos)
+            # Check if position is in a narrow corridor or dead tile
+            if free_neighbors <= 1:
+                dead_tiles.add(pos)
+                continue
+            elif free_neighbors == 2:
+                narrow_corridors.add(pos)
+            else:
+                accessible_space += 1
 
-        # Return True if the flood-filled area is large enough for the snake
-        required_space = len(self.body)
-        if open_space_count < required_space:
-            print(f"Dead end detected! Available space: {open_space_count}, Required: {required_space}")
-            
-        return (open_space_count >= required_space, open_space_count)
+            # Get valid neighbors
+            neighbors = []
+            for nx, ny in current.get_neighbors(self.traverse):
+                if (nx, ny) not in visited and map_copy[nx][ny] == 0:
+                    node = Node(nx, ny)
+                    neighbors.append(node)
+                    visited.add((nx, ny))
 
-    # Checks if the current path leads to a dead-end.
+            # Add valid neighbors to stack
+            stack.extend(neighbors)
+
+        # A space is considered accessible if:
+        # 1. It has enough total space for the snake
+        # 2. It has enough accessible (non-narrow) space for most of the snake
+        required_space = len(self.body) + 1  # Body length + 1 for eventual growth
+        required_accessible = required_space * 0.7  # 70% of body length should fit in accessible space
+        is_accessible = (total_space >= required_space and 
+                        accessible_space >= required_accessible)
+
+        if not is_accessible:
+            print(f"Space not accessible! Total: {total_space}, Accessible: {accessible_space}, "
+                f"Required: {required_space}, Required Accessible: {required_accessible}")
+            print(f"Narrow corridors: {len(narrow_corridors)}, Dead tiles: {len(dead_tiles)}")
+
+        return is_accessible, total_space, accessible_space    # Checks if the current path leads to a dead-end.
+    
     def is_dead_end(self) -> bool:
         if not self.path or len(self.path) < 2:
             return False
         # Check from next position in path
-        return not self.flood_fill(self.path[1])[0]
+        return not self.flood_fill(self.path[1])[0]  # Only check accessibility
 
     # Update the cooldown values for each tile
     def decrement_cooldown(self, food_eaten: bool = False):
@@ -386,80 +458,91 @@ class Snake:
         print("Path is valid and can be continued")
         return True
     
+    # Avoid 50/50 situations
+    def avoid_5050(self):
+        # A 50/50 situation is when the enemy's head is in a position that allows it to move in front of the snake
+        if self.enemy_head:
+            enemy_possible_moves = Node(self.enemy_head[0], self.enemy_head[1]).get_neighbors(traverse=True)
+            self.illegal_moves.update(enemy_possible_moves)
+            print(f"Enemy possible moves: {self.illegal_moves}")
+            self.enemy_head = ()  # Reset enemy head
+
     # Determine the next move
     def move(self):
-        # Reset the list of illegal moves
         self.reset_illegal_moves()
+
+        # Avoid 50/50 head-on collisions
+        self.avoid_5050()
+
+        # Avoid parallel movement loops
+        self.avoid_parallel_movement()
 
         self.cached_path: List[Tuple[int, int]] = self.path
 
         # Pathfinding to food
-        t0 = time.perf_counter()
+        t0 = datetime.now(timezone.utc).timestamp()
         if food or superfood:
-            print("Finding path to food")
             self.path = self.find_path_to_food()
             if not self.path:
-                print("No path found to food")
                 self.path = self.cached_path    # Restore the cached path
-        remaining_frame_time = time_limit - (time.perf_counter() - frame_start_time)
-        print(f"Time to find path to food: {(time.perf_counter() - t0)*1000:.4f}ms, {remaining_frame_time*1000:.4f}ms remaining")
-
+        log_timing("Pathfinding to food", t0)
+        
         # If there's no path to follow, find a new one
-        t0 = time.perf_counter()
+        t0 = datetime.now(timezone.utc).timestamp()
         if not self.can_continue():
-            print("Exploring unvisited tiles")
             self.path = self.explore_unvisited_cooldown_based()
-            remaining_frame_time = time_limit - (time.perf_counter() - frame_start_time)
-            print(f"Time to explore unvisited tiles: {(time.perf_counter() - t0)*1000:.4f}ms, {remaining_frame_time*1000:.4f}ms remaining")
+            log_timing("Explored unvisited tiles", t0)
         else:
-            print("Continuing on current path")
-            remaining_frame_time = time_limit - (time.perf_counter() - frame_start_time)
-            print(f"Time to validate path: {(time.perf_counter() - t0)*1000:.4f}ms, {remaining_frame_time*1000:.4f}ms remaining")
-            
+            log_timing("Validating path", t0)   
+                     
         # Dead end detection
-        t0 = time.perf_counter()
+        t0 = datetime.now(timezone.utc).timestamp()
         if self.is_dead_end():
             self.illegal_moves.add(self.path[1])
             print(f"Illegal moves: {self.illegal_moves}")
             body_copy = self.body.copy()    # Backup body
-            self.path = [body_copy[0]] + self.explore_unvisited_cooldown_based(self.find_valid_move()[:1], long_path=True)
+            self.path = [body_copy[0]] + self.explore_unvisited_cooldown_based(long_path=True)
             self.body = body_copy   # Restore body
-        remaining_frame_time = time_limit - (time.perf_counter() - frame_start_time)
-        print(f"Time to check for dead ends: {(time.perf_counter() - t0)*1000:.4f}ms, {remaining_frame_time*1000:.4f}ms remaining")
-
+            log_timing("Dead end avoidance", t0)
+        else:
+            log_timing("Dead end check", t0)
+        
         # Move to the next tile
         if self.path and len(self.path) > 1:
             self.update_direction()
             return
         
         # If no path is found, find a valid move
+        t0 = datetime.now(timezone.utc).timestamp()
         print("No path found, finding a valid move")
-        t0 = time.perf_counter()
+        self.reset_illegal_moves()
         self.reset_illegal_moves()  # Reset illegal moves so that we can attempt to find a valid move
         self.path = [self.head] + self.find_valid_move()[:1] # :List[Tuple[int, int], Tuple[int, int]]
-        print(f"Time to find valid move: {(time.perf_counter() - t0)*1000:.4f}ms, {remaining_frame_time*1000:.4f}ms remaining")
         self.update_direction()
+        log_timing("Valid move search", t0)
 
     # Find path to the closest food
     def find_path_to_food(self) -> List[Tuple[int, int]]:
         start_pos = self.head
         
         # Determine which food to target based on sight range
-        if self.sight_range < 6 \
+        if self.sight_range < 5 \
         or not self.traverse \
-        or self.steps > 2000:        # Target both
+        or self.steps > 2600:
             self.target_food = {pos: food_type 
                             for pos, food_type in {**food, **superfood}.items()
                             if self.is_food_reachable(pos)}
             self.avoid_food = {}
-        elif self.sight_range == 6: # Eat food only
+        elif self.sight_range >= 5: # Eat food only
             self.target_food = {pos: food_type 
                             for pos, food_type in food.items()
                             if self.is_food_reachable(pos)}
             self.avoid_food = {**superfood}
-
+        print(f"Target food: {self.target_food}")
+        print(f"Avoid food: {self.avoid_food}")
+        
         # No food to target
-        if not self.target_food:
+        if self.target_food == {}:
             return []
         
         # Find closest food using A*
@@ -467,7 +550,13 @@ class Snake:
         shortest_length = float('inf')
         best_space = -1
 
-        for food_pos, food_type in self.target_food.items():    
+        sorted_food = sorted(self.target_food.items(), key=lambda x: Node(x[0][0], x[0][1]).manhattan_distance(start_pos, self.traverse))
+        
+        for food_pos, food_type in sorted_food[:4]:  # Check the 4 closest foods
+            if get_remaining_time() < time_limit * 0.25:    # 75% of time limit was used
+                print("Time limit approaching, stopping food search")
+                break
+            
             path = self.astar_search_food(start_pos, food_pos)
             if path:
                 # Simulate final body position after eating food
@@ -477,14 +566,13 @@ class Snake:
                     future_body.append(path[i])
                 future_body.extend(old_body[:-(len(path)-1)])  # Keep rest of body except what was moved
                 self.body = future_body
-                
-                is_dead_end, available_space = self.flood_fill(food_pos)
+                is_accessible, available_space, _ = self.flood_fill(food_pos)
                 self.body = old_body  # Restore original body
                 
                 # Skip if path leads to a dead end
-                if is_dead_end:
+                if not is_accessible:
                     #self.mark_unreachable_food(food_pos, is_traversable=False)
-                    pass    # TODO: make this work properly
+                    continue    # TODO: make this work properly
                 
                 # Determine the type of food at the current position
                 food_type = self.target_food[food_pos]
@@ -513,7 +601,7 @@ class Snake:
     # A* search algorithm
     def astar_search_food(self, start_pos: Tuple[int, int],
                           goal_pos: Tuple[int, int]) -> List[Tuple[int, int]]:
-        t0 = time.perf_counter()
+        t0 = datetime.now(timezone.utc).timestamp()
 
         # Initialize start node with heuristic cost
         start = Node(start_pos[0], start_pos[1])
@@ -535,7 +623,7 @@ class Snake:
             
             # Check if reached goal
             if current.position == goal_pos:
-                print(f"Found path to food in {(time.perf_counter() - t0)*1000:.4f}ms")
+                print(f"Found path to food in {(datetime.now(timezone.utc).timestamp() - t0)*1000:.4f}ms")
                 return current.get_path()
             
             # Move current node from open to closed
@@ -544,7 +632,7 @@ class Snake:
             closed_positions.add(current.position)
             
             # Get valid neighbors
-            neighbors = current.get_neighbors(self.traverse, blocked=closed_positions.union(self.body_set).union(self.enemy_body_set).union(self.avoid_food),\
+            neighbors = current.get_neighbors(self.traverse, blocked=closed_positions.union(self.body_set).union(self.enemy_body_set).union(self.avoid_food).union(self.illegal_moves),
                                                 path_length=len(current.get_path())-1) # -1 to exclude the head
             valid_neighbors = []
             
@@ -575,9 +663,8 @@ class Snake:
             # Add valid neighbors to search tree
             search_tree.nodes.extend(valid_neighbors)
             
-            # Only explore for 1/3 of the frame time
-            remaining_frame_time = time_limit - (time.perf_counter() - frame_start_time)
-            if remaining_frame_time < time_limit/3:
+            # Only explore for 1/3 of the frame time 
+            if move_deadline - datetime.now(timezone.utc).timestamp() < time_limit/3:
                 print("Time limit exceeded in A* search")
                 break
         
@@ -585,22 +672,63 @@ class Snake:
 
     # Explore unvisited tiles based on cooldown values
     def explore_unvisited_cooldown_based(self, path: List[Tuple[int, int]] = [], long_path: bool = False) -> List[Tuple[int, int]]:
-        t0 = time.perf_counter()
+        t0 = datetime.now(timezone.utc).timestamp()
 
         # If there's a path, continue exploring from the last position
         if path:
             self.body = path + self.body[:-len(path)]   # It's now a "virtual body"
+        if long_path:
+            print("Exploring for long path")
+            self.reset_illegal_moves()
 
         # Calculate score for each node
         def get_score(current: Type['Node'], cooldown_positions: Set[Tuple[int, int]], max_cooldown: int, \
-                      long_path: bool = False) -> float:
+              long_path: bool = False) -> float:
+            # 1. Search for longest path possible
             if long_path:
-                return 1.0
+                path_length = len(current.get_path())
+
+                # Score components:
+                # 1. Path length: promotes longer paths
+                # 2. Body distance: promotes tiles that are further away from the body
+                # 3. Wall distance: promotes tiles that are further away from walls
+
+                # Path score calculation
+                length_score = path_length / len(self.body)
+
+                # Body distance calculation                
+                body_distances = []
+                for age, segment in enumerate(self.body):
+                    if self.traverse:
+                        dist = min((current.x - segment[0]) % map_size[0] + (current.y - segment[1]) % map_size[1],
+                                (segment[0] - current.x) % map_size[0] + (segment[1] - current.y) % map_size[1])
+                    else:
+                        dist = abs(current.x - segment[0]) + abs(current.y - segment[1])
+                    body_distances.append(1- dist * age/len(self.body)) # Weight by age, stick to the younger body parts
+                avg_body_distance = sum(body_distances) / len(body_distances) if body_distances else 0
+                max_possible_distance = (map_size[0] + map_size[1]) // 2 
+                body_distance_score = avg_body_distance / max_possible_distance
+                
+                # Wall distance calculation
+                wall_distances = []
+                for wall in walls:
+                    if self.traverse:
+                        dist = min((current.x - wall[0]) % map_size[0] + (current.y - wall[1]) % map_size[1],
+                                (wall[0] - current.x) % map_size[0] + (wall[1] - current.y) % map_size[1])
+                    else:
+                        dist = abs(current.x - wall[0]) + abs(current.y - wall[1])
+                    wall_distances.append(dist)
+                avg_wall_distance = sum(wall_distances) / len(wall_distances) if wall_distances else 0
+                wall_distance_score = avg_wall_distance / max_possible_distance
+
+                return 0.15 * body_distance_score + 0.35 * wall_distance_score + 0.5 * length_score
+ 
+            # 2. Calculate score components
+            # Range domain => 0 <= len(new_tiles) <= sight_range + 1
             discovery_score = len(new_tiles) / (self.sight_range + 1)
-            safety_score = 1.0
-            if self.enemy_body_set:
-                safety_score = min(abs(current.x - ex) + abs(current.y - ey) 
-                                    for ex, ey in self.enemy_body_set) / max_distance
+
+            # Cooldown score: promotes tiles that have less cooldown values around them
+            # Range domain => 0 <= cooldown_score <= 1
             cooldown_score = 1.0
             if current_pos in cooldown_positions:
                 cooldown_score = 0.0
@@ -611,24 +739,38 @@ class Snake:
                     if cooldown_sum > max_cooldown else max_cooldown        # Normalize cooldown sum for max cooldown found
                 cooldown_score = 1 - (cooldown_sum / max_cooldown)          # Inverse cooldown score
 
-            path_length = len(current.get_path())
-            length_score = (path_length / self.unexplored_limit)            # Normalize path length
-            body_distance = min(abs(current.x - bx) + abs(current.y - by) 
-                                for bx, by in self.body_set) if not self.traverse \
-                                else min((current.x - bx) % map_size[0] + (current.y - by) % map_size[1]
-                                        for bx, by in self.body_set)
+            # Length penalty: promotes shorter paths for short paths
+            # Range domain => 0 <= len(current.get_path()) <= unexplored_limit
+            length_penalty = (len(current.get_path()) / self.unexplored_limit)            # Normalize path length
+
+            # Body penalty: penalizes tiles that are too close to the snake's body
+            # Range domain => 0 <= body_penalty <= 1
+            if not self.traverse:
+                body_distance = min(abs(current.x - bx) + abs(current.y - by) 
+                                    for bx, by in self.body_set)
+            else:
+                body_distance = min((current.x - bx) % map_size[0] + (current.y - by) % map_size[1]
+                                    for bx, by in self.body_set)
             body_penalty = 1.0 if body_distance <= self.sight_range else 0.0
 
+            # Unwanted food penalty: penalizes tiles that have unwanted food
             unwanted_food_penalty = (1 if current_pos in self.avoid_food else 0)
+
+            # Danger penalty: promotes tiles that are further away from enemy bodies        
+            # Range domain => 0 <= danger_penalty <= 1
+            danger_penalty = 0.0
+            if self.enemy_body_set:
+                danger_penalty = 1 - min(abs(current.x - ex) + abs(current.y - ey) 
+                                    for ex, ey in self.enemy_body_set) / max_distance
 
             # Calculate final weighted score
             score = (0
-                + 0.40 * discovery_score            # discovery_score: promotes tiles that have more unseen tiles around them 
-                + 0.15 * safety_score               # safety_score: promotes tiles that are further away from enemy bodies
-                + 0.40 * cooldown_score             # cooldown_score: promotes tiles that have less cooldown values around them
-                + 0.01 * length_score               # length_score: promotes shorter paths for short paths
-                - 0.50 * body_penalty               # body_penalty: penalizes tiles that are too close to the snake's body
-                - 0.40 * unwanted_food_penalty      # unwanted_food_penalty: penalizes tiles that have unwanted food
+                + 0.58 * discovery_score
+                + 0.45 * cooldown_score
+                - 0.02 * length_penalty
+                - 0.25 * body_penalty
+                - 0.80 * unwanted_food_penalty
+                - 0.85 * danger_penalty
             )
 
             return score
@@ -650,10 +792,12 @@ class Snake:
         closed_positions = {tuple(self.head)}
         print(f"Exploring from {self.head}")
 
-        while open_nodes:# and len(best_path) < self.unexplored_limit:
-            # We only explore for 90% of the frame time to ensure we account for overhead
-            if time.perf_counter() - frame_start_time > time_limit * 0.9:
-                print("Time limit exceeded in exploration. Remaining time:", time_limit - (time.perf_counter() - frame_start_time))
+        while open_nodes and len(best_path) < self.unexplored_limit:
+            remaining_time = move_deadline - datetime.now(timezone.utc).timestamp()
+            
+            # Leave enough time for visualization and move sending
+            if remaining_time < time_limit * 0.25:
+                print(f"Time limit approaching in exploration. Remaining time: {remaining_time:.4f}s")
                 break
 
             # Get the node with the highest score
@@ -694,17 +838,28 @@ class Snake:
         else:
             print("No suitable exploration path found")
             
-        print(f"Exploration search time: {(time.perf_counter() - t0)*1000:.3f}ms")
+        print(f"Exploration search time: {(datetime.now(timezone.utc).timestamp() - t0)*1000:.3f}ms")
         return best_path
 
 import io, sys
+def print_output(output: io.StringIO, pad: bool = False):
+    sys.stdout = sys.__stdout__
+    if output.tell() > 0:
+        output_text = output.getvalue()
+        lines = output_text.split('\n')
+        if len(lines) < 75 and pad:
+            padding = [''] * (50 - len(lines))
+            output_text += '\n'.join(padding)
+        print(output_text)
+    output.close()
+
 async def agent_loop(server_address="localhost:8000", agent_name="student"):
     async with websockets.connect(f"ws://{server_address}/player") as websocket:
         # Receive information about static game properties
         await websocket.send(json.dumps({"cmd": "join", "name": agent_name}))
 
         # Get the initial state of the game and initialize globals
-        global snake, frame_start_time, fps    # To modify global variables we need to declare them
+        global snake, frame_start_time  # To modify global variables we need to declare them
 
         state = json.loads(await websocket.recv())
         initialize_globals(state)
@@ -714,59 +869,31 @@ async def agent_loop(server_address="localhost:8000", agent_name="student"):
         
         while True:
             try:
-                # Receive the current state of the game
-                state = json.loads(await websocket.recv())
-                frame_start_time = time.perf_counter()
-
-                # Initialize output buffer
+                # Set up output buffer
                 output = io.StringIO()
                 sys.stdout = output
-
-                # Sync with the server, using a preemption time of 95% of the frame time
-                async with asyncio.timeout(1/fps*.95):
-                    
-                    # Update the map data
-                    if not handle_new_state(state):
-                        continue
-                    
-                    # Move the snake
-                    t0 = time.perf_counter()
-                    snake.move()
-                    if snake.path:
-                        snake.path.pop(0)  # Remove the current head position to account for the next move
-                    print(f"Time to find move: {(time.perf_counter() - t0)*1000:.4f}ms")                    
-                        
-                    # Display the map
-                    if display_enabled:
-                        display_map(state)
-
-                    # Update move statistics    
-                    update_move_statistics(time.perf_counter() - frame_start_time)
-
-                    # Send the next direction
-                    await websocket.send(json.dumps({"cmd": "key", "key": snake.direction}))
-                    
-                    total_time = time.perf_counter() - frame_start_time
-                    print(f"Total time: {total_time*1000:.4f}ms\n")
-                    print("*-*-"*20+"*")
-
-                    # Output the buffer with guaranteed minimum lines
-                    sys.stdout = sys.__stdout__
-                    if output.tell() > 0:
-                        output_text = output.getvalue()
-                        lines = output_text.split('\n')
-                        # Add padding lines if needed to reach 50 lines
-                        if len(lines) < 75:
-                            padding = [''] * (50 - len(lines))
-                            output_text += '\n'.join(padding)
-                        print(output_text)
-                    output.close()
-
-            except TimeoutError:
-                print("Move took too long")
-                snake.find_valid_move()
-                await websocket.send(json.dumps({"cmd": "key", "key": snake.direction}))
                 
+                # Start timing immediately after receiving state
+                state = json.loads(await websocket.recv())
+                frame_start_time = datetime.now(timezone.utc).timestamp()
+                
+                # Process game state and make move
+                if pad:=handle_new_state(state):
+                    log_timing("State processing", frame_start_time)
+                    snake.move()
+                    if snake.path: snake.path.pop(0)
+                    log_timing("Move calculation", frame_start_time)
+                    
+                    if display_enabled and get_remaining_time() > 0.005:
+                            display_map(state)
+
+                # Send move before timeout
+                await websocket.send(json.dumps({"cmd": "key", "key": snake.direction}))    
+                log_timing("Move sent", frame_start_time)
+
+                # Output handling and statistics (after move is sent)
+                print_output(output, pad)
+            
             except websockets.exceptions.ConnectionClosedOK:
                 print("Server has disconnected.")
                 avg_time, max_time, food_stats = get_statistics()
@@ -774,15 +901,24 @@ async def agent_loop(server_address="localhost:8000", agent_name="student"):
                 print(f"Maximum move time: {max_time}")
                 print(f"Food eaten: {food_stats}")
                 break
-                
+            except Exception as e:
+                print_output(output)
+                print(f"An error occurred: {e}")
+
+        print("Game over.")
+        print_output(output)
+
 # Global variables
 # Map-related globals
 walls: Set[Tuple[int, int]]                         # Set of wall positions
 map_size: Tuple[int, int]                           # Map dimensions
+previous_empty_tiles: Set[Tuple[int, int]]          # Set of empty tiles from previous frame
 
 # Game-related globals
 fps: int                                            # Frames per second
 time_limit: float                                   # Time limit for pathfinding
+move_deadline: float                                # Move deadline
+alpha: float                                        # Stability factor for network delay
 
 # Food-related globals
 food: Dict[Tuple[int, int], int]                    # Dictionary of food positions and types
@@ -790,6 +926,7 @@ superfood: Dict[Tuple[int, int], int]               # Dictionary of superfood po
 
 # Snake-related globals
 snake: Type['Snake']                                # Snake object
+enemy_alive: bool                                   # Enemy snake status
 
 # Pathfinding-related globals
 cooldown_value: int                                 # Cooldown value for each tile
@@ -804,24 +941,28 @@ food_eaten: Dict[int, int] = {2: 0, 3: 0}           # Track food eaten by type (
 # Initialize global variables
 def initialize_globals(state: Dict[str, Any]):
     global map_size, frame_start_time, fps, time_limit, cooldown_value, \
-           walls, food, superfood, snake, display_enabled
-    
+            walls, food, superfood, snake, display_enabled, enemy_alive, previous_empty_tiles, \
+            move_deadline, alpha, network_delay
     map_size = tuple(state['size'])
     walls = set()
+    previous_empty_tiles = set((-1,-1))
     food = {}
     superfood = {}
     snake = None
+    enemy_alive = True
     cooldown_value = map_size[0] * map_size[1] 
     display_enabled = True
-    frame_start_time = time.perf_counter()
-    fps = state['fps']
-    time_limit = 1 / fps - 0.005 if display_enabled else 1 / fps
+    frame_start_time = datetime.now(timezone.utc).timestamp()
+    alpha = 0.1
+    network_delay = 0.0
+    time_limit = 1 / state['fps'] - 0.008 if display_enabled else 1 / state['fps'] - 0.005
+    move_deadline = 0
     snake = Snake(NAME)
 
 # Update move statistics
 def update_move_statistics(move_duration: float):
     global move_time
-    remaining_frame_time = time_limit - (time.perf_counter() - frame_start_time)
+    remaining_frame_time = time_limit - (datetime.now(timezone.utc).timestamp() - frame_start_time)
     print(f"It took {move_duration*1000:.4f}ms to move, {remaining_frame_time*1000:.4f}ms remaining")
     move_time.add(move_duration)
 
@@ -838,15 +979,14 @@ def get_statistics() -> Tuple[float, float, Dict[int, int]]:
 
 # Display map with snake, path, food, and cooldown tiles
 def display_map(state: Dict[str, Any]):
-    t0 = time.perf_counter()
-
+    t0 = get_current_time()
     border = 'O' if state['traverse'] else 'X'
     border_line = border * (map_size[0] * 2 + 2)
     
     # Build map rows
     rows = [border_line]
     head = tuple(snake.head)
-    
+
     for y in range(map_size[1]):
         row = [border]
         for x in range(map_size[0]):
@@ -889,56 +1029,75 @@ def display_map(state: Dict[str, Any]):
     # Print everything at once
     print('\n'.join(rows + info))
 
-    print(f"Took {time.perf_counter() - t0:.4f}s to display")
+    log_timing("Map display", t0)
 
 # Update data with state
 def handle_new_state(state: Dict[str, Any]) -> bool:
-    global walls, food, superfood, snake, map_size, cooldown_value
+    global walls, food, superfood, snake, map_size, cooldown_value, enemy_alive, previous_empty_tiles, move_deadline, network_delay
     
-    # Game state: initial
-    if state.keys() == {'size', 'map', 'fps', 'timeout', 'level'}:
-        print("Initializing map data...")
-        for x in range(map_size[0]):
-            for y in range(map_size[1]):
-                pos = (x, y)
-                if state['map'][x][y] == TILES['WALL']:         # Wall positions
-                    walls.add(pos)
-                elif state['map'][x][y] == TILES['FOOD']:       # Food positions
-                    food[pos] = TILES['FOOD']
-                elif state['map'][x][y] == TILES['SUPERFOOD']:  # Superfood positions
-                    superfood[pos] = TILES['SUPERFOOD']
-        return True
-    
+    state_keys = set(state.keys())
+
+    # Synchronize local time with server time
+    if 'ts' in state_keys:
+        # Calculate network delay
+        server_time = datetime.fromisoformat(state['ts'][:-1]).replace(tzinfo=timezone.utc).timestamp()
+        
+        # Update network delay estimate
+        current_delay = frame_start_time - server_time
+        network_delay = (1 - alpha) * network_delay + alpha * current_delay
+        
+        # Set deadline relative to current time
+        move_deadline = frame_start_time + time_limit - network_delay * 1.1  # Add 10% safety margin
+        
+        print(f"Server time: {server_time:.4f}, Current time: {frame_start_time:.4f}, Network delay: {network_delay:.4f}")
+        print(f"Deadline in: {move_deadline - frame_start_time:.4f}s")
+
     # Game state: playing
-    if state.keys() == {'players', 'step', 'timeout', 'ts', 'name', 'body', 'sight', 'score', 'range', 'traverse'}:
+    if state_keys == {'players', 'step', 'timeout', 'ts', 'name', 'body', 'sight', 'score', 'range', 'traverse'}:
+        print("STATE: Playing")
+        
         snake.update_body(state['body'])
         snake.traverse = state['traverse']
         snake.sight_range = state['range']
         snake.steps = state['step']
-        # Initialize/update seen positions for this step
-        seen_positions = set()
 
-        # Track enemy positions we see this frame
-        current_enemy_positions = set()
+        if len(state['players']) == 1:
+            print("No enemy snake")
+            enemy_alive = False
+        else:
+            # By default, assume the enemy snake is alive
+            if snake.score + 10 < state['score']:   # If we get a big score increase, probably the enemy died
+                print("Enemy snake died")
+                enemy_alive = False
+                snake.enemy_body_set.clear()
+        snake.score = state['score']
 
+        # Update cooldown value based on sight range        
+        current_empty_tiles = set((-1,-1))
         cooldown = cooldown_value // (snake.sight_range * 2 + 1)
+
         # Handle sight data: update cooldown map, food, superfood, and enemy body
         for x, y_dict in state['sight'].items():
             for y, tile in y_dict.items():
                 pos = (int(x), int(y))
-                seen_positions.add(pos)
                 snake.cooldown_map[pos] = cooldown
 
                 # Update game state based on what we see
                 if tile == TILES['FOOD']:
                     food[pos] = tile
+                    if pos in snake.enemy_body_set:
+                        killed_enemy()
                 elif tile == TILES['SUPERFOOD']:
                     superfood[pos] = tile
+                    if pos in snake.enemy_body_set:
+                        killed_enemy()
                 elif tile == TILES['SNAKE_BODY']:
-                    if pos not in snake.body_set:
+                    if pos not in snake.body_set and enemy_alive:
                         snake.add_enemy_body(pos, state['step'])
-                        current_enemy_positions.add(pos)
-                        snake.path = []  # Reset path if we see an enemy body
+                        if pos in previous_empty_tiles:
+                            snake.enemy_head = pos  # Update enemy head position
+                            print(f"Enemy head: {snake.enemy_head}")
+                        snake.path = []             # Reset path if we see an enemy body to adapt to the new situation
                     if pos in food:
                         food.pop(pos)
                         update_food_statistics(TILES['FOOD'])
@@ -948,6 +1107,7 @@ def handle_new_state(state: Dict[str, Any]) -> bool:
                         update_food_statistics(TILES['SUPERFOOD'])
                         snake.decrement_cooldown(food_eaten=True)
                 elif tile == TILES['EMPTY']:
+                    current_empty_tiles.add(pos)
                     if pos in snake.enemy_body_set:
                         snake.remove_enemy_body(pos)
                     if pos in food:
@@ -960,26 +1120,70 @@ def handle_new_state(state: Dict[str, Any]) -> bool:
                     if pos in snake.enemy_body_set:
                         snake.remove_enemy_body(pos)
 
+        # Update previous empty tiles
+        previous_empty_tiles = current_empty_tiles
+
         # Update enemy body positions age for positions outside our vision
         snake.update_enemy_positions_age(state['step'])
-        
+
+        if tuple(snake.head) in snake.enemy_body_set:
+            killed_enemy()
+
         # Remove enemy body positions that we no longer see
         snake.decrement_cooldown()
 
         return True
     
+    # Game state: initial
+    if state_keys == {'size', 'map', 'fps', 'timeout', 'level'}:
+        print("STATE: Initial")
+        for x in range(map_size[0]):
+            for y in range(map_size[1]):
+                pos = (x, y)
+                if state['map'][x][y] == TILES['WALL']:         # Wall positions
+                    walls.add(pos)
+                elif state['map'][x][y] == TILES['FOOD']:       # Food positions
+                    food[pos] = TILES['FOOD']
+                elif state['map'][x][y] == TILES['SUPERFOOD']:  # Superfood positions
+                    superfood[pos] = TILES['SUPERFOOD']
+        return True
+    
     # Game over states
-    if state.keys() == {'players', 'step', 'timeout', 'ts'}:
+    if state_keys == {'players', 'step', 'timeout', 'ts'}:
         print("Game over")
         return False
     
-    if state.keys() == {'leaderboard'}:
-        print("Leaderboard")
+    # Highscore state
+    if state_keys == {'highscores'}:
+        print(f"Leaderboard")
+        for i, score in enumerate(state['highscores']):
+            print(f"{i+1}. {score[0]} - {score[1]}")
         return False
      
     print("Invalid state data:", state)
     return False
 
+# Handle enemy snake's death
+def killed_enemy():
+    global enemy_alive, snake
+    enemy_alive = False
+    snake.enemy_body_set.clear()
+
+# Get remaining time until move deadline
+def get_remaining_time():
+    return move_deadline - datetime.now(timezone.utc).timestamp()
+
+# Get current UTC timestamp in seconds
+def get_current_time():
+    return datetime.now(timezone.utc).timestamp()
+
+# Log execution time and remaining time
+def log_timing(description: str, start_time: float):
+    current = datetime.now(timezone.utc).timestamp()
+    execution_time = (current - start_time) * 1000
+    remaining = get_remaining_time()
+    print(f"OPERATION: {description} - TOOK {execution_time:.4f}ms, {remaining*1000:.4f}ms remaining")
+    
 # Get set of tiles visible from a position based on sight range
 def get_visible_tiles(position: Tuple[int, int]) -> Set[Tuple[int, int]]:
     visible = set()
@@ -1020,6 +1224,8 @@ def main():
     print(f"Food eaten: {food_stats}")
 
 if __name__ == "__main__":
+    # wait 1 second before starting
+    time.sleep(1)
     main()
 
 
