@@ -951,7 +951,7 @@ def initialize_globals(state: Dict[str, Any]):
     snake = None
     enemy_alive = True
     cooldown_value = map_size[0] * map_size[1] 
-    display_enabled = True
+    display_enabled = False
     frame_start_time = datetime.now(timezone.utc).timestamp()
     alpha = 0.1
     network_delay = 0.0
