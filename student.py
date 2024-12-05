@@ -12,7 +12,7 @@ from datetime import datetime, timezone
 # Search for a path to explore before eating food
 
 # Map-related constants
-NAME = "76758"
+NAMES = "76758-107322-113221"
 TILES = {'EMPTY': 0, 'WALL': 1, 'FOOD': 2, 'SUPERFOOD': 3, 'SNAKE_BODY': 4}
 DIRECTIONS = {'UP': 'w', 'DOWN': 's', 'LEFT': 'a', 'RIGHT': 'd', 'DEFAULT': ''}
 SIGHT_AREA = {2: 13, 3: 23, 4: 41, 5: 61, 6: 85}  # {range: area}
@@ -962,7 +962,7 @@ def initialize_globals(state: Dict[str, Any]):
     network_delay = 0.0
     time_limit = 1 / state['fps'] - 0.008 if display_enabled else 1 / state['fps'] - 0.005
     move_deadline = 0
-    snake = Snake(NAME)
+    snake = Snake(NAMES)
 
 # Update move statistics
 def update_move_statistics(move_duration: float):
@@ -1204,33 +1204,12 @@ def get_visible_tiles(position: Tuple[int, int]) -> Set[Tuple[int, int]]:
     return visible
 
 
-def main():
-    global display_enabled
 
-    if "--display" in sys.argv:
-        display_enabled = True
-        sys.argv.remove("--display")
-    else:
-        display_enabled = False
-
-    # Get configuration from environment variables
-    server = os.environ.get("SERVER", "localhost")
-    port = os.environ.get("PORT", "8000")
-    name = os.environ.get("NAME", NAME)
-    server_address = f"{server}:{port}"
-
-    # Set up asyncio event loop
-    loop = asyncio.get_event_loop()
-    loop.run_until_complete(agent_loop(server_address, name))
-    
-    avg_time, max_time, food_stats = get_statistics()
-    print(f"Average move time: {avg_time}")
-    print(f"Maximum move time: {max_time}")
-    print(f"Food eaten: {food_stats}")
-
-if __name__ == "__main__":
-    # wait 1 second before starting
-    time.sleep(1)
-    main()
-
-
+# DO NOT CHANGE THE LINES BELLOW
+# You can change the default values using the command line, example:
+# $ NAME='arrumador' python3 client.py
+loop = asyncio.get_event_loop()
+SERVER = os.environ.get("SERVER", "localhost")
+PORT = os.environ.get("PORT", "8000")
+NAME = os.environ.get("NAME", "76758-107322-113221") 
+loop.run_until_complete(agent_loop(f"{SERVER}:{PORT}", NAME))
