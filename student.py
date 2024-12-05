@@ -1,3 +1,8 @@
+#Authors:
+# José Diogo Cerqueira (76758) 
+# Bernardo de Almeida Marujo (107322)
+# Diogo Tavares Carvalho (113221)
+
 import asyncio, json, os, time, websockets, heapq
 from typing import List, Tuple, Dict, Set, Any, Type, Optional, Union
 from datetime import datetime, timezone
@@ -7,7 +12,7 @@ from datetime import datetime, timezone
 # Search for a path to explore before eating food
 
 # Map-related constants
-NAME = "Chalenjour"
+NAME = "76758"
 TILES = {'EMPTY': 0, 'WALL': 1, 'FOOD': 2, 'SUPERFOOD': 3, 'SNAKE_BODY': 4}
 DIRECTIONS = {'UP': 'w', 'DOWN': 's', 'LEFT': 'a', 'RIGHT': 'd', 'DEFAULT': ''}
 SIGHT_AREA = {2: 13, 3: 23, 4: 41, 5: 61, 6: 85}  # {range: area}
