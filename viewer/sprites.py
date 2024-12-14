@@ -4,11 +4,41 @@ from collections import deque
 from .spritesheet import SpriteSheet, CELL_SIZE
 from .common import Directions, Snake, Food, Stone, ScoreBoard, get_direction
 
-SNAKE_SPRITESHEETS = {
-    1: "data/snake-graphics.png",
-    2: "data/snake-graphics-bw.png",
-    3: "data/tilemap.png"
-}
+from dataclasses import dataclass
+
+SNAKE_SPRITESHEETS = {2: "data/snake-graphics-bw.png", 1: "data/snake-graphics.png"}
+
+@dataclass
+class Info:
+    text: str
+
+class GameInfoSprite(pygame.sprite.Sprite):
+    def __init__(self, info: Info, column: int, line: int, WIDTH, SCALE):
+        self.font = pygame.font.Font(None, int(SCALE))
+        super().__init__()
+
+        self.info = info
+        self.line = line
+        self.column = column
+        self.image = pygame.Surface([WIDTH * SCALE, (self.line + 1) * SCALE])
+        print(self.image.get_size())
+        self.image.set_colorkey("white")
+        self.rect = self.image.get_rect()
+        self.SCALE = SCALE
+
+    def update(self):
+        self.image.fill("white")
+        self.image.set_colorkey("white")
+
+        self.image.blit(
+            self.font.render(
+                self.info.text,
+                True,
+                "purple",
+                "white",
+            ),
+            (self.column * self.SCALE, self.line * self.SCALE),
+        )
 
 class GameStateSprite(pygame.sprite.Sprite):
     def __init__(self, player: Snake, pos: int, WIDTH, HEIGHT, SCALE):
@@ -176,13 +206,10 @@ class FoodSprite(pygame.sprite.Sprite):
 
 
 class SnakeSprite(pygame.sprite.Sprite):
-    def __init__(self, snake: Snake, WIDTH, HEIGHT, SCALE, n):
+    def __init__(self, snake: Snake, WIDTH, HEIGHT, SCALE, n: int):
         super().__init__()
 
-        if n==1:
-            SNAKE_SPRITESHEET = SpriteSheet(SNAKE_SPRITESHEETS[1])
-        else:
-            SNAKE_SPRITESHEET = SpriteSheet(SNAKE_SPRITESHEETS[2])
+        SNAKE_SPRITESHEET = SpriteSheet(SNAKE_SPRITESHEETS[n+1])
 
         self.snake = snake
         self.HEIGHT = HEIGHT

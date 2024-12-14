@@ -7,7 +7,6 @@ from datetime import datetime, timezone
 # Search for a path to explore before eating food
 
 # Map-related constants
-NAME = "Chalenjour"
 TILES = {'EMPTY': 0, 'WALL': 1, 'FOOD': 2, 'SUPERFOOD': 3, 'SNAKE_BODY': 4}
 DIRECTIONS = {'UP': 'w', 'DOWN': 's', 'LEFT': 'a', 'RIGHT': 'd', 'DEFAULT': ''}
 SIGHT_AREA = {2: 13, 3: 23, 4: 41, 5: 61, 6: 85}  # {range: area}
@@ -287,7 +286,7 @@ class Snake:
         for x, y in self.enemy_body_set:
             map_copy[x][y] = 1
 
-        while stack and total_space < max(20, (self.length + 1) * 3):
+        while stack and total_space < max(20, (self.length + 1) * 2):
             current = stack.pop()
             pos = current.position
             total_space += 1
@@ -1199,6 +1198,7 @@ def get_visible_tiles(position: Tuple[int, int]) -> Set[Tuple[int, int]]:
     return visible
 
 
+NAME = "76758-107322-113221"
 def main():
     global display_enabled
 
@@ -1225,5 +1225,3 @@ def main():
 
 if __name__ == "__main__":
     main()
-
-
