@@ -1,4 +1,4 @@
-import asyncio, json, os, time, websockets, heapq
+import asyncio, json, os, time, websockets, heapq, getpass
 from typing import List, Tuple, Dict, Set, Any, Type, Optional, Union
 from datetime import datetime, timezone
 
@@ -287,7 +287,7 @@ class Snake:
         for x, y in self.enemy_body_set:
             map_copy[x][y] = 1
 
-        while stack:
+        while stack and total_space < max(20, (self.length + 1) * 3):
             current = stack.pop()
             pos = current.position
             total_space += 1
@@ -951,7 +951,7 @@ def initialize_globals(state: Dict[str, Any]):
     snake = None
     enemy_alive = True
     cooldown_value = map_size[0] * map_size[1] 
-    display_enabled = False
+    #display_enabled = False
     frame_start_time = datetime.now(timezone.utc).timestamp()
     alpha = 0.1
     network_delay = 0.0
@@ -1209,14 +1209,14 @@ def main():
         display_enabled = False
 
     # Get configuration from environment variables
-    server = os.environ.get("SERVER", "localhost")
-    port = os.environ.get("PORT", "8000")
-    name = os.environ.get("NAME", NAME)
-    server_address = f"{server}:{port}"
+    SERVER = os.environ.get("SERVER", "localhost")
+    PORT = os.environ.get("PORT", "8000")
+    server_address = f"{SERVER}:{PORT}"
+    NAME = os.environ.get("NAME", getpass.getuser())
 
     # Set up asyncio event loop
     loop = asyncio.get_event_loop()
-    loop.run_until_complete(agent_loop(server_address, name))
+    loop.run_until_complete(agent_loop(server_address, NAME))
     
     avg_time, max_time, food_stats = get_statistics()
     print(f"Average move time: {avg_time}")
@@ -1224,8 +1224,6 @@ def main():
     print(f"Food eaten: {food_stats}")
 
 if __name__ == "__main__":
-    # wait 1 second before starting
-    time.sleep(1)
     main()
 
 
