@@ -177,7 +177,7 @@ class Snake:
 
     @property
     def age_limit(self):
-        return self.length * 0.75
+        return self.length * 1.5
 
     # Mark food as unreachable in current traversal state
     def mark_unreachable_food(self, food_pos: Tuple[int, int], is_traversable: bool):
@@ -472,9 +472,6 @@ class Snake:
 
         # Avoid 50/50 head-on collisions
         self.avoid_5050()
-
-        # Avoid parallel movement loops
-        self.avoid_parallel_movement()
 
         self.cached_path: List[Tuple[int, int]] = self.path
 
@@ -788,7 +785,7 @@ class Snake:
         # Priority queue for A* search
         open_nodes = []
         heapq.heappush(open_nodes, (-best_score, start_node))
-        closed_positions = {tuple(self.head)}
+        closed_positions = {tuple(self.head)}.union(self.illegal_moves)
         print(f"Exploring from {self.head}")
 
         while open_nodes and len(best_path) < self.unexplored_limit:
@@ -1212,7 +1209,7 @@ def main():
     SERVER = os.environ.get("SERVER", "localhost")
     PORT = os.environ.get("PORT", "8000")
     server_address = f"{SERVER}:{PORT}"
-    NAME = os.environ.get("NAME", getpass.getuser())
+    
 
     # Set up asyncio event loop
     loop = asyncio.get_event_loop()
