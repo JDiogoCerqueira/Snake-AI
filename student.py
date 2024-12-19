@@ -2,10 +2,6 @@ import asyncio, json, os, time, websockets, heapq, getpass
 from typing import List, Tuple, Dict, Set, Any, Type, Optional, Union
 from datetime import datetime, timezone
 
-# TODO LIST
-# Mark unreachable foods that are on dead ends until traversal changes
-# Search for a path to explore before eating food
-
 # Map-related constants
 TILES = {'EMPTY': 0, 'WALL': 1, 'FOOD': 2, 'SUPERFOOD': 3, 'SNAKE_BODY': 4}
 DIRECTIONS = {'UP': 'w', 'DOWN': 's', 'LEFT': 'a', 'RIGHT': 'd', 'DEFAULT': ''}
@@ -22,28 +18,6 @@ COLORS = {
         'narrow':'\033[1;30;40m██\033[0m',  # dark grey
         'empty': '  '
     }
-
-class SearchTree:
-    def __init__(self, root: Type['Node']):
-        self.root: 'Node' = root                    # Root node
-        self.nodes: List[Type['Node']] = [root]     # List of nodes
-        self.visited: Set[Tuple[int, int]] = set()  # Set of visited nodes
-
-    @property
-    def length(self):
-        return len(self.nodes)
-
-    def get_path(self, x: int, y: int) -> Optional[List[Tuple[int, int]]]:
-        node = self.get_node(x, y)
-        if node:
-            return node.get_path()
-        return None
-    
-    def __str__(self):
-        return f"Tree with {len(self.nodes)} nodes"
-    
-    def __repr__(self):
-        return self.__str__()
     
 class Node:
     def __init__(self, x: int, y: int, parent: Type['Node']=None, g_cost: int=0):
@@ -603,9 +577,6 @@ class Snake:
         start = Node(start_pos[0], start_pos[1])
         start.h_cost = start.manhattan_distance(goal_pos, self.traverse)
         
-        # Create search tree with start node
-        search_tree = SearchTree(start)
-        
         # Priority queue for open nodes
         open_nodes = [start]
         
@@ -650,14 +621,10 @@ class Snake:
                     open_nodes.remove(existing_neighbor)
                     open_positions.remove(neighbor_pos)
                 
-                # Add neighbor to open nodes and search tree
+                # Add neighbor to open nodes
                 open_nodes.append(neighbor)
                 open_positions.add(neighbor_pos)
                 valid_neighbors.append(neighbor)
-                search_tree.visited.add(neighbor_pos)
-            
-            # Add valid neighbors to search tree
-            search_tree.nodes.extend(valid_neighbors)
             
             # Only explore for 1/3 of the frame time 
             if move_deadline - datetime.now(timezone.utc).timestamp() < time_limit/3:
@@ -1195,25 +1162,21 @@ def get_visible_tiles(position: Tuple[int, int]) -> Set[Tuple[int, int]]:
     return visible
 
 
-NAME = "76758-107322-113221"
 def main():
-    global display_enabled
+    global display_enabled, NAME
 
-    if "--display" in sys.argv:
+    if "-t" in sys.argv:
         display_enabled = True
-        sys.argv.remove("--display")
+        sys.argv.remove("-t")
     else:
         display_enabled = False
 
-    # Get configuration from environment variables
+    # DO NOT CHANGE THE LINES BELOW
+    loop = asyncio.get_event_loop()
     SERVER = os.environ.get("SERVER", "localhost")
     PORT = os.environ.get("PORT", "8000")
-    server_address = f"{SERVER}:{PORT}"
-    
-
-    # Set up asyncio event loop
-    loop = asyncio.get_event_loop()
-    loop.run_until_complete(agent_loop(server_address, NAME))
+    NAME = os.environ.get("NAME", getpass.getuser())
+    loop.run_until_complete(agent_loop(f"{SERVER}:{PORT}", NAME))
     
     avg_time, max_time, food_stats = get_statistics()
     print(f"Average move time: {avg_time}")
