@@ -719,6 +719,7 @@ class Snake:
                 if path:
                     self.body = cached_body
                     self.path = cached_path + best_path[1:]
+                    self.path = self.path[:self.unexplored_limit]
                     print(f"Extended pathdasd: {self.path}")
                 break
                  
@@ -765,6 +766,7 @@ class Snake:
         if path:
             self.body = cached_body
             self.path = cached_path + best_path[1:]
+            self.path = self.path[:self.unexplored_limit]
             print(f"Extended path: {self.path}")
             return self.path
 
