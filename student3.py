@@ -120,7 +120,7 @@ class Snake:
         self.cached_path: List[Tuple[int, int]] = []        # Cached path
         self.traverse: bool = True                          # Traverse mode
         self.cooldown_map: Dict[Tuple[int, int], int] = {}  # {pos: cooldown}
-        self.unexplored_limit: int = 25                    # Limit of unexplored tiles
+        self.unexplored_limit: int = 50                    # Limit of unexplored tiles
         self.dangerous_moves: Dict[Tuple[int, int], (int, int)] = {}  # {pos: (available_space, accessible_space)}
         self.enemy_positions_age: \
                 Dict[Tuple[int, int], int] = {}             # {pos: age}
