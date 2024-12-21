@@ -120,8 +120,8 @@ class Snake:
         self.cached_path: List[Tuple[int, int]] = []        # Cached path
         self.traverse: bool = True                          # Traverse mode
         self.cooldown_map: Dict[Tuple[int, int], int] = {}  # {pos: cooldown}
-        self.unexplored_limit: int = 100                    # Limit of unexplored tiles
-        self.illegal_moves: Dict[Tuple[int, int], (int, int)] = {}  # {pos: (available_space, accessible_space)}
+        self.unexplored_limit: int = 40                    # Limit of unexplored tiles
+        self.dangerous_moves: Dict[Tuple[int, int], (int, int)] = {}  # {pos: (available_space, accessible_space)}
         self.enemy_positions_age: \
                 Dict[Tuple[int, int], int] = {}             # {pos: age}
         self.enemy_head: Tuple[int, int] = ()               # Enemy head position
@@ -295,16 +295,57 @@ class Snake:
 
     # Find a valid move that does not lead to a collision.        
     def find_valid_move(self) -> List[Tuple[int, int]]:        
-        # Sort illegal moves by flood fill sizes: first by accessible space, then by available space
-        valid_moves = sorted(self.illegal_moves.keys(), key=lambda move: (self.illegal_moves[move][1], self.illegal_moves[move][0]), reverse=True)
-        print(f"Valid moves: {valid_moves}")
-
-        # Return the first valid move
-        return valid_moves[:1]
-
-    # Reset the list of illegal moves
-    def reset_illegal_moves(self):
-        self.illegal_moves = {}
+        # Sort dangerous moves by flood fill sizes: first by accessible space, then by available space
+        valid_moves = sorted(self.dangerous_moves.keys(), key=lambda move: (self.dangerous_moves[move][1], self.dangerous_moves[move][0]), reverse=True)
+        
+        # Check we are stuck in a dead end by checking 2nd value of each move, 
+        # if all neighbors are blocked or lead to a dead end, we are stuck
+        next_neighbors = Node(self.head[0], self.head[1]).get_visible_neighbors(1, self.traverse)
+        cache_dead_ends = {pos for pos in self.dangerous_moves if self.dangerous_moves[pos][1] >= 0}
+        blocked = {pos for pos in next_neighbors 
+                    if pos in self.dangerous_moves}.\
+                    union(self.body_set).union(self.enemy_body_set).union(walls if not self.traverse else set())
+        stuck = all(pos in blocked for pos in next_neighbors)
+        
+        if stuck:
+            print("Stuck in a dead end")
+            
+            self.dangerous_moves = {}  # Reset dangerous moves
+            path = self.explore(long_path=True)
+            if path:            
+                return path
+            else:
+                # If no path is found, send the best move from cached moves
+                sorted_moves = sorted([move for move in cache_dead_ends if move in self.dangerous_moves], 
+                                    key=lambda move: (self.dangerous_moves[move][1], self.dangerous_moves[move][0]), 
+                                    reverse=True)
+                if sorted_moves: return [sorted_moves[0]]
+                else: return []
+        
+        # From the sorted list, remove the moves that lead to a collision
+        print("Finding a valid move")
+        print(f"Dangerous moves: {self.dangerous_moves}")
+        valid_moves = [move for move in Node(self.head[0], self.head[1]).get_neighbors() if move in valid_moves]
+        # From the valid moves, select the one with the most accessible space or that is not in a dangerous move
+        selected_move = next((move for move in valid_moves if move not in self.dangerous_moves), 
+                             next((move for move in valid_moves if move in sorted(self.dangerous_moves.keys(), key=lambda m: self.dangerous_moves[m][1], reverse=True)), None))
+        if selected_move:
+            print(f"Selected move: {selected_move}")
+            return [selected_move]
+        
+        path = self.explore(long_path=True)
+        if path:
+            print("Found a path to escape")
+            return path
+        else:
+            print("No path found to escape")
+            self.reset_dangerous_moves()
+            valid_moves = {pos for pos in Node(self.head[0], self.head[1]).get_neighbors()}
+            return [valid_moves.pop()]
+        
+    # Reset the list of dangerous moves
+    def reset_dangerous_moves(self):
+        self.dangerous_moves = {}
 
     # Check if the snake can move along the path
     def can_continue(self) -> bool:        
@@ -364,8 +405,8 @@ class Snake:
             if next_tile in self.enemy_body_set:
                 print(f"Path collides with enemy at {next_tile}")
                 return False
-            if next_tile in self.illegal_moves:
-                print(f"Path has illegal move at {next_tile}")
+            if next_tile in self.dangerous_moves:
+                print(f"Path has dangerous move at {next_tile}")
                 return False
             curr_tile = next_tile
 
@@ -374,26 +415,34 @@ class Snake:
     
     # Avoid head-on collisions with the enemy
     def avoid_enemy_head(self):
-        # A 50/50 situation is when the enemy's head is in a position that allows it to move in front of the snake
+
+        # Calculate the distance between the snake's head and the enemy's move
+        def calc_distance(move: Tuple[int, int]) -> int:
+            dx = min((self.head[0] - move[0]) % map_size[0], 
+                    (move[0] - self.head[0]) % map_size[0])
+            dy = min((self.head[1] - move[1]) % map_size[1],
+                    (move[1] - self.head[1]) % map_size[1])
+            return dx + dy
+            
+        # When the enemy head is visible, mark its possible moves as dangerous
+        #  with distance as value, and -1 to indicate enemy head
         if self.enemy_head:
-            enemy_possible_moves = Node(self.enemy_head[0], self.enemy_head[1]).get_visible_neighbors(2, self.traverse)
-            head_position = self.head
-            self.illegal_moves.update({move: (abs(move[0] - head_position[0]) + abs(move[1] - head_position[1]), 0) 
-                                        for move in enemy_possible_moves})
-            print(f"Enemy possible moves: {self.illegal_moves}")
+            enemy_possible_moves = Node(self.enemy_head[0], self.enemy_head[1]).get_visible_neighbors(self.sight_range, self.traverse)
+            self.dangerous_moves.update({move: (calc_distance(move), -1) for move in enemy_possible_moves})
+            print(f"Enemy possible moves: {self.dangerous_moves}")
             self.enemy_head = ()  # Reset enemy head
 
     # Determine the next move
     def move(self):
-        self.reset_illegal_moves()
+        self.reset_dangerous_moves()
 
         # Verify immidiate moves that lead to unsafe situations
         t0 = datetime.now(timezone.utc).timestamp()
         for move in Node(self.head[0], self.head[1]).get_neighbors():
             is_accessible, available_space, accessible_space = self.check_move_safety(move)
             if not is_accessible:
-                # Mark illegal moves with move as key and other values as tuple
-                self.illegal_moves.update({move: (available_space, accessible_space)})
+                # Mark dangerous moves with move as key and other values as tuple
+                self.dangerous_moves.update({move: (available_space, accessible_space)})
                 print(f"Illegal move: {move} - Available space: {available_space}, Accessible space: {accessible_space}")
                 continue
         log_timing("Illegal moves check", t0)
@@ -416,7 +465,8 @@ class Snake:
             self.path = self.explore()
             log_timing("Explored unvisited tiles", t0)
         else:
-            log_timing("Validating path", t0)
+            self.path = self.explore(path=self.path)
+            log_timing("Extended path", t0)
 
         # Move to the next tile
         if self.path and len(self.path) > 1:
@@ -426,7 +476,7 @@ class Snake:
         # If no path is found, find a valid move
         t0 = datetime.now(timezone.utc).timestamp()
         print("No path found, finding a valid move")
-        self.path = [self.head] + self.find_valid_move()[:1]
+        self.path = [self.head] + self.find_valid_move()
         self.update_direction()
         log_timing("Valid move search", t0)
 
@@ -471,6 +521,7 @@ class Snake:
     def astar_search_food(self, start_pos: Tuple[int, int],
                           goal_pos: Tuple[int, int]) -> List[Tuple[int, int]]:
         t0 = datetime.now(timezone.utc).timestamp()
+        time_given = time_limit * (0.40)  # Use 40% of the time frame for pathfinding 
 
         # Initialize start node with heuristic cost
         start = Node(start_pos[0], start_pos[1])
@@ -498,7 +549,7 @@ class Snake:
             closed_positions.add(current.position)
             
             # Get valid neighbors
-            neighbors = current.get_neighbors(blocked=closed_positions.union(self.avoid_food).union(self.illegal_moves.keys()))
+            neighbors = current.get_neighbors(blocked=closed_positions.union(self.avoid_food).union(self.dangerous_moves.keys()))
             valid_neighbors = []
             
             for next_x, next_y in neighbors:
@@ -524,62 +575,47 @@ class Snake:
                 open_positions.add(neighbor_pos)
                 valid_neighbors.append(neighbor)
             
-            # Only explore for 1/3 of the frame time 
-            if move_deadline - datetime.now(timezone.utc).timestamp() < time_limit/3:
-                print("Time limit exceeded in A* search")
+            # Break if time limit is exceeded
+            if get_remaining_time() < time_given: # Use 40% of the time frame for pathfinding
+                print("Time limit exceeded in A* search. Time given: ", round(time_given/1000), "ms")
                 break
         
         return []
 
     # Explore unvisited tiles based on cooldown values
-    def explore(self, long_path: bool = False) -> List[Tuple[int, int]]:
+    def explore(self, long_path: bool = False, path: List[Tuple[int, int]] = None) -> List[Tuple[int, int]]:
         t0 = datetime.now(timezone.utc).timestamp()
-        time_ratio = 0.25 if not long_path else .98
+
         if long_path:
-            print("Exploring for long path")
-            self.reset_illegal_moves()
+            time_given = time_limit * 0.20  # Use 80% of time frame for long path exploration
+            print(f"Exploration time given for long path: {time_given/1000}ms")
+        elif path:
+            time_given = time_limit * 0.25  # Use 75% of time frame for extending path
+            print(f"Exploration time given for extending path: {time_given/1000}ms")
+        else:
+            time_given = time_limit * 0.35  # Use 65% of time frame for normal exploration
+            print(f"Exploration time given for normal exploration: {time_given/1000}ms")
+    
+        if long_path:
+            self.reset_dangerous_moves()
 
         # Calculate score for each node
         def get_score(current: Type['Node'], cooldown_positions: Set[Tuple[int, int]], max_cooldown: int, long_path: bool = False) -> float:
             # 1. Search for longest path possible
             if long_path:
-                path_length = len(current.get_path())
+                # Calculate score based on path length
+                score = len(current.get_path()) / len(self.body)
+        
+                # Calculate score based on enemy distance if enemy is visible
+                if self.enemy_body_set:
+                    distance = min(abs(current.x - ex) + abs(current.y - ey) 
+                                    for ex, ey in self.enemy_body_set)
+                    # Subtract distance from max distance to normalize
+                    score -= (distance / (map_size[0] + map_size[1]))
 
-                # Score components:
-                # 1. Path length: promotes longer paths
-                # 2. Body distance: promotes tiles that are further away from the body
-                # 3. Wall distance: promotes tiles that are further away from walls
+                return score
 
-                # Path score calculation
-                length_score = path_length / len(self.body)
 
-                # Body distance calculation                
-                body_distances = []
-                for age, segment in enumerate(self.body):
-                    if self.traverse:
-                        dist = min((current.x - segment[0]) % map_size[0] + (current.y - segment[1]) % map_size[1],
-                                (segment[0] - current.x) % map_size[0] + (segment[1] - current.y) % map_size[1])
-                    else:
-                        dist = abs(current.x - segment[0]) + abs(current.y - segment[1])
-                    body_distances.append(1- dist * age/len(self.body)) # Weight by age, stick to the younger body parts
-                avg_body_distance = sum(body_distances) / len(body_distances) if body_distances else 0
-                max_possible_distance = (map_size[0] + map_size[1]) // 2 
-                body_distance_score = avg_body_distance / max_possible_distance
-                
-                # Wall distance calculation
-                wall_distances = []
-                for wall in walls:
-                    if self.traverse:
-                        dist = min((current.x - wall[0]) % map_size[0] + (current.y - wall[1]) % map_size[1],
-                                (wall[0] - current.x) % map_size[0] + (wall[1] - current.y) % map_size[1])
-                    else:
-                        dist = abs(current.x - wall[0]) + abs(current.y - wall[1])
-                    wall_distances.append(dist)
-                avg_wall_distance = sum(wall_distances) / len(wall_distances) if wall_distances else 0
-                wall_distance_score = avg_wall_distance / max_possible_distance
-
-                return 0.15 * body_distance_score + 0.35 * wall_distance_score + 0.5 * length_score
- 
             # 2. Calculate score components
             # Range domain => 0 <= len(new_tiles) <= sight_range + 1
             discovery_score = len(new_tiles) / (self.sight_range + 1)
@@ -633,8 +669,19 @@ class Snake:
             return score
         
         # Initialize exploration tracking
+        seen_positions = set()
+        if path:
+            print(f"Exploring from path: {path}")
+            cached_path = self.path.copy()
+            cached_body = self.body.copy()
+            # Run through the path to update the body
+            for pos in path:
+                self.body.insert(0, pos)
+                self.body.pop
+                seen_positions.update(Node(pos[0], pos[1]).get_visible_neighbors(self.sight_range, self.traverse))
+        
         start_node = Node(self.head[0], self.head[1])
-        seen_positions = set(start_node.get_visible_neighbors(self.sight_range, self.traverse))
+        seen_positions = seen_positions or set(start_node.get_visible_neighbors(self.sight_range, self.traverse))
         seen_positions.update(self.cooldown_map.keys()) if not long_path else ()
         cooldown_positions = set(self.cooldown_map.keys())
 
@@ -646,15 +693,27 @@ class Snake:
         # Priority queue for A* search
         open_nodes = []
         heapq.heappush(open_nodes, (-best_score, start_node))
-        closed_positions = set(self.illegal_moves.keys())
+        closed_positions = set(self.dangerous_moves.keys())
         print(f"Exploring from {self.head}")
 
+        
         while open_nodes and len(best_path) < self.unexplored_limit:
             # Check remaining time
-            if get_remaining_time() < time_limit * time_ratio:
-                print("Time limit exceeded in exploration")
+            if get_remaining_time() < time_given:
+                print("Time limit exceeded in exploration.", f"Time give: {round(time_given/1000, 4)}ms")
+                # Restore body and extend path
+                if path:
+                    self.body = cached_body
+                    self.path = cached_path + best_path[1:]
                 break
-            
+
+            if path:
+                # Run through the path to update the body
+                for pos in path:
+                    self.body.insert(0, pos)
+                    self.body.pop
+                    seen_positions.update(Node(pos[0], pos[1]).get_visible_neighbors(self.sight_range, self.traverse))
+                 
             # Get the node with the highest score
             _, current = heapq.heappop(open_nodes)  # _ is where the score would be stored
             current_pos = current.position
@@ -693,6 +752,13 @@ class Snake:
             print("No suitable exploration path found")
             
         print(f"Exploration search time: {(datetime.now(timezone.utc).timestamp() - t0)*1000:.3f}ms")
+
+        # Restore body and extend path
+        if path:
+            self.body = cached_body
+            self.path = cached_path + best_path[1:]
+            return self.path
+
         return best_path
 
 import io, sys
@@ -956,6 +1022,7 @@ def handle_new_state(state: Dict[str, Any]) -> bool:
                             snake.enemy_head = pos  # Update enemy head position
                             print(f"Enemy head: {snake.enemy_head}")
                         snake.path = []             # Reset path if we see an enemy body to adapt to the new situation
+                        print(f"RESET PATH: Enemy body at {pos}")
                     if pos in food:
                         food.pop(pos)
                         update_food_statistics(TILES['FOOD'])
