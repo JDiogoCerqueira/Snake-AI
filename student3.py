@@ -622,8 +622,8 @@ class Snake:
                 if self.enemy_body_set:
                     distance = min(abs(current.x - ex) + abs(current.y - ey) 
                                     for ex, ey in self.enemy_body_set)
-                    # Subtract distance from max distance to normalize
-                    score -= (distance / (map_size[0] + map_size[1])/2)
+                    # Add distance from max distance to normalize
+                    score += (distance / (map_size[0] + map_size[1])/2)
                     
                 if score > best_score:
                     best_score = score
