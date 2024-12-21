@@ -120,7 +120,7 @@ class Snake:
         self.cached_path: List[Tuple[int, int]] = []        # Cached path
         self.traverse: bool = True                          # Traverse mode
         self.cooldown_map: Dict[Tuple[int, int], int] = {}  # {pos: cooldown}
-        self.unexplored_limit: int = 40                    # Limit of unexplored tiles
+        self.unexplored_limit: int = 25                    # Limit of unexplored tiles
         self.dangerous_moves: Dict[Tuple[int, int], (int, int)] = {}  # {pos: (available_space, accessible_space)}
         self.enemy_positions_age: \
                 Dict[Tuple[int, int], int] = {}             # {pos: age}
@@ -281,6 +281,14 @@ class Snake:
             self.direction = DIRECTIONS['DEFAULT']
             self.path = []  # Reset path to empty list
             return
+        
+        # BUG: Workaround for duplicate head position in path
+        while self.path[0] == self.head:
+            self.path.pop(0)
+            print("Removed duplicate head position from path")
+            if len(self.path) < 2:
+                self.direction = DIRECTIONS['DEFAULT']
+                self.path = self.find_valid_move()
 
         # Rest of the method remains the same
         next_move = self.path[1]
@@ -292,6 +300,7 @@ class Snake:
             self.direction = DIRECTIONS['UP']
         elif next_move[1] == (self.head[1] + 1) % map_size[1]:
             self.direction = DIRECTIONS['DOWN']
+        print(f"Updating direction to {self.direction} with path {self.path[:5]}")
 
     # Find a valid move that does not lead to a collision.        
     def find_valid_move(self) -> List[Tuple[int, int]]:        
@@ -521,7 +530,8 @@ class Snake:
     def astar_search_food(self, start_pos: Tuple[int, int],
                           goal_pos: Tuple[int, int]) -> List[Tuple[int, int]]:
         t0 = datetime.now(timezone.utc).timestamp()
-        time_given = time_limit * (0.40)  # Use 40% of the time frame for pathfinding 
+        deadline = time_limit * (0.40)  # Use 40% of the time frame for pathfinding
+        print(f"Deadline given for A* search: {deadline*1000:.4f}ms")
 
         # Initialize start node with heuristic cost
         start = Node(start_pos[0], start_pos[1])
@@ -576,8 +586,8 @@ class Snake:
                 valid_neighbors.append(neighbor)
             
             # Break if time limit is exceeded
-            if get_remaining_time() < time_given: # Use 40% of the time frame for pathfinding
-                print("Time limit exceeded in A* search. Time given: ", round(time_given/1000), "ms")
+            if get_remaining_time() < deadline: # Use 40% of the time frame for pathfinding
+                print("Time limit exceeded in A* search.")
                 break
         
         return []
@@ -587,20 +597,22 @@ class Snake:
         t0 = datetime.now(timezone.utc).timestamp()
 
         if long_path:
-            time_given = time_limit * 0.20  # Use 80% of time frame for long path exploration
-            print(f"Exploration time given for long path: {time_given/1000}ms")
+            deadline = time_limit * 0.20  # Use 80% of time frame for long path exploration
+            print(f"Deadline given for long path: {deadline*1000:.4f}ms")
         elif path:
-            time_given = time_limit * 0.25  # Use 75% of time frame for extending path
-            print(f"Exploration time given for extending path: {time_given/1000}ms")
+            deadline = time_limit * 0.25  # Use 75% of time frame for extending path
+            print(f"Deadline given for extending path: {deadline*1000:.4f}ms")
         else:
-            time_given = time_limit * 0.35  # Use 65% of time frame for normal exploration
-            print(f"Exploration time given for normal exploration: {time_given/1000}ms")
+            deadline = time_limit * 0.35  # Use 65% of time frame for normal exploration
+            print(f"Deadline given for normal exploration: {deadline*1000:.4f}ms")
     
         if long_path:
             self.reset_dangerous_moves()
+            print(f"Dangerous moves: {self.dangerous_moves}")
 
         # Calculate score for each node
         def get_score(current: Type['Node'], cooldown_positions: Set[Tuple[int, int]], max_cooldown: int, long_path: bool = False) -> float:
+            nonlocal best_score, best_path  # Nonlocal goes to the outer scope
             # 1. Search for longest path possible
             if long_path:
                 # Calculate score based on path length
@@ -611,10 +623,12 @@ class Snake:
                     distance = min(abs(current.x - ex) + abs(current.y - ey) 
                                     for ex, ey in self.enemy_body_set)
                     # Subtract distance from max distance to normalize
-                    score -= (distance / (map_size[0] + map_size[1]))
-
+                    score -= (distance / (map_size[0] + map_size[1])/2)
+                    
+                if score > best_score:
+                    best_score = score
+                    best_path = current.get_path()
                 return score
-
 
             # 2. Calculate score components
             # Range domain => 0 <= len(new_tiles) <= sight_range + 1
@@ -658,12 +672,12 @@ class Snake:
 
             # Calculate final weighted score
             score = (0
-                + 0.35 * discovery_score
-                + 0.65 * cooldown_score
+                + 0.45 * discovery_score
+                + 0.55 * cooldown_score
                 - 0.10 * length_penalty
-                - 0.10 * body_penalty
+                - 0.30 * body_penalty
                 - 0.90 * unwanted_food_penalty
-                - 1.00 * danger_penalty
+                - 5.00 * danger_penalty
             )
 
             return score
@@ -699,20 +713,14 @@ class Snake:
         
         while open_nodes and len(best_path) < self.unexplored_limit:
             # Check remaining time
-            if get_remaining_time() < time_given:
-                print("Time limit exceeded in exploration.", f"Time give: {round(time_given/1000, 4)}ms")
+            if get_remaining_time() < deadline:
+                print("Time limit exceeded in exploration. ", f"{get_remaining_time():.4f}")
                 # Restore body and extend path
                 if path:
                     self.body = cached_body
                     self.path = cached_path + best_path[1:]
+                    print(f"Extended pathdasd: {self.path}")
                 break
-
-            if path:
-                # Run through the path to update the body
-                for pos in path:
-                    self.body.insert(0, pos)
-                    self.body.pop
-                    seen_positions.update(Node(pos[0], pos[1]).get_visible_neighbors(self.sight_range, self.traverse))
                  
             # Get the node with the highest score
             _, current = heapq.heappop(open_nodes)  # _ is where the score would be stored
@@ -757,6 +765,7 @@ class Snake:
         if path:
             self.body = cached_body
             self.path = cached_path + best_path[1:]
+            print(f"Extended path: {self.path}")
             return self.path
 
         return best_path
