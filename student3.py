@@ -1021,11 +1021,13 @@ def handle_new_state(state: Dict[str, Any]) -> bool:
                 if tile == TILES['FOOD']:
                     food[pos] = tile
                     if pos in snake.enemy_body_set:
-                        killed_enemy()
+                        # BUG: killed_enemy()
+                        pass
                 elif tile == TILES['SUPERFOOD']:
                     superfood[pos] = tile
                     if pos in snake.enemy_body_set:
-                        killed_enemy()
+                        # BUG: killed_enemy()
+                        pass
                 elif tile == TILES['SNAKE_BODY']:
                     if pos not in snake.body_set and enemy_alive:
                         snake.add_enemy_body(pos, state['step'])
