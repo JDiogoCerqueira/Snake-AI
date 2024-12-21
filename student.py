@@ -130,8 +130,6 @@ class Snake:
         self.enemy_head: Tuple[int, int] = ()               # Enemy head position
         self.target_food: Dict[Tuple[int, int], int] = {}   # {pos: type}
         self.avoid_food: Dict[Tuple[int, int], int] = {}    # {pos: type}
-        self.unreachable_food: Dict[Tuple[int, int],\
-                                    Tuple[bool, int]] = {}  # {pos: (is_traversable, last_checked_step)}
 
     @property
     def head(self):
@@ -153,71 +151,6 @@ class Snake:
     def age_limit(self):
         return self.length * 1.5
 
-    # Mark food as unreachable in current traversal state
-    def mark_unreachable_food(self, food_pos: Tuple[int, int], is_traversable: bool):
-        self.unreachable_food[food_pos] = (is_traversable, self.steps)
-
-    # Stear the snake away from parallel movement with the enemy
-    def avoid_parallel_movement(self):
-        # Only proceed if we have enemy body positions
-        if not self.enemy_body_set:
-            return
-
-        head = tuple(self.head)
-        
-        # Limit the number of segments checked to the smaller of 5 or the lengths of both snake bodies
-        num_segments_to_check = min(5, len(self.body), len(self.enemy_body_set))
-        if num_segments_to_check < 1 or self.enemy_head and num_segments_to_check == 2 or \
-            num_segments_to_check > 2:
-            return
-        
-        distances = []
-        for i in range(num_segments_to_check):
-            body_segment = self.body[i]
-            # Calculate minimum distance to the enemy body for this segment
-            min_distance = min(
-                Node(body_segment[0], body_segment[1]).manhattan_distance(enemy_pos, self.traverse)
-                for enemy_pos in self.enemy_body_set
-            )
-            distances.append(min_distance)
-
-        # If all distances are greater than the sight range, exit early
-        if all(d > self.sight_range for d in distances):
-            return
-        
-        # Check if all distances are the same
-        if len(set(distances)) == 1:
-            # Identify valid moves
-            valid_moves = Node(head[0], head[1]).get_neighbors(
-                self.traverse, blocked=self.body_set.union(self.enemy_body_set)
-            )
-            
-            if valid_moves:
-                # Find the move that maximizes distance from the enemy head
-                furthest_move = max(
-                    valid_moves,
-                    key=lambda move: Node(move[0], move[1]).manhattan_distance(self.enemy_head, self.traverse)
-                )
-                
-                # Update illegal moves with all but the furthest move
-                self.illegal_moves.update(move for move in valid_moves if move != furthest_move)
-            
-        print(f"Parallel movement avoidance: {self.illegal_moves}")
-
-    # Check if food is reachable based on the current traversal state
-    def is_food_reachable(self, food_pos: Tuple[int, int]) -> bool:
-        if food_pos not in self.unreachable_food:
-            return True
-        marked_traversable, marked_step = self.unreachable_food[food_pos]
-        # Clear unreachable mark if:
-        #   Traversal state has changed since marking
-        #   Food was marked more than 100 steps ago and traversal state is the same
-        if marked_traversable != self.traverse or \
-        (self.steps - marked_step > 100 and marked_traversable == self.traverse):
-            self.unreachable_food.pop(food_pos)
-            return True
-            
-        return False
     
     # Remove old enemy positions
     def update_enemy_positions_age(self, frame: int):
@@ -235,10 +168,6 @@ class Snake:
        
     # Flood fill that checks if enough contiguous space is available from the start position.
     def flood_fill(self, start: Tuple[int, int]) -> Tuple[bool, int, int]:
-        """
-        Enhanced flood fill that considers accessibility and tight spaces.
-        Returns: (is_accessible, total_space, accessible_space)
-        """
         stack = [Node(start[0], start[1])]
         visited = {start}
         total_space = 0
@@ -442,16 +371,16 @@ class Snake:
 
     # Determine the next move
     def move(self):
+        # Reset illegal moves
         self.reset_illegal_moves()
 
         # Avoid 50/50 head-on collisions
         self.avoid_5050()
 
-        self.cached_path: List[Tuple[int, int]] = self.path
-
         # Pathfinding to food
         t0 = datetime.now(timezone.utc).timestamp()
         if food or superfood:
+            self.cached_path = self.path
             self.path = self.find_path_to_food()
             if not self.path:
                 self.path = self.cached_path    # Restore the cached path
@@ -541,7 +470,6 @@ class Snake:
                 
                 # Skip if path leads to a dead end
                 if not is_accessible:
-                    #self.mark_unreachable_food(food_pos, is_traversable=False)
                     continue    # TODO: make this work properly
                 
                 # Determine the type of food at the current position
