@@ -429,13 +429,11 @@ class Snake:
         or not self.traverse \
         or self.steps > 2600:
             self.target_food = {pos: food_type 
-                            for pos, food_type in {**food, **superfood}.items()
-                            if self.is_food_reachable(pos)}
+                            for pos, food_type in {**food, **superfood}.items()}
             self.avoid_food = {}
         elif self.sight_range >= 5: # Eat food only
             self.target_food = {pos: food_type 
-                            for pos, food_type in food.items()
-                            if self.is_food_reachable(pos)}
+                            for pos, food_type in food.items()}
             self.avoid_food = {**superfood}
         print(f"Target food: {self.target_food}")
         print(f"Avoid food: {self.avoid_food}")
