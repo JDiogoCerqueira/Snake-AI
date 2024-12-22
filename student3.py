@@ -670,6 +670,11 @@ class Snake:
                 danger_penalty = 1 - min(abs(current.x - ex) + abs(current.y - ey) 
                                     for ex, ey in self.enemy_body_set) / max_distance
 
+            # Penalty for tiles that are too close to walls and edges
+            wall_distance = min(current.x, current.y, map_size[0] - current.x, map_size[1] - current.y)
+            wall_penalty = 1 - (wall_distance / max_distance)
+
+
             # Path continuity: promotes straight paths
             path_continuity = 0.0
             if self.path and len(self.path) > 1:
@@ -687,6 +692,7 @@ class Snake:
                 + 0.55 * cooldown_score
                 - 0.10 * length_penalty
                 - 0.30 * body_penalty
+                - 0.50 * wall_penalty
                 - 0.90 * unwanted_food_penalty
                 - 5.00 * danger_penalty
                 + path_continuity
