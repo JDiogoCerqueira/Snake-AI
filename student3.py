@@ -288,7 +288,7 @@ class Snake:
             print("Removed duplicate head position from path")
             if len(self.path) < 2:
                 self.direction = DIRECTIONS['DEFAULT']
-                self.path = self.find_valid_move()
+                self.path = self.find_safest_move()
 
         # Rest of the method remains the same
         next_move = self.path[1]
@@ -302,8 +302,8 @@ class Snake:
             self.direction = DIRECTIONS['DOWN']
         print(f"Updating direction to {self.direction} with path {self.path[:5]}")
 
-    # Find a valid move that does not lead to a collision.        
-    def find_valid_move(self) -> List[Tuple[int, int]]:        
+    # Find a safest move that does not lead to a collision
+    def find_safest_move(self) -> List[Tuple[int, int]]:        
         # Sort dangerous moves by flood fill sizes: first by accessible space, then by available space
         valid_moves = sorted(self.dangerous_moves.keys(), key=lambda move: (self.dangerous_moves[move][1], self.dangerous_moves[move][0]), reverse=True)
         
@@ -482,12 +482,12 @@ class Snake:
             self.update_direction()
             return
         
-        # If no path is found, find a valid move
+        # If no path is found, find a safe move
         t0 = datetime.now(timezone.utc).timestamp()
-        print("No path found, finding a valid move")
-        self.path = [self.head] + self.find_valid_move()
+        print("No path found, finding a safe move")
+        self.path = [self.head] + self.find_safest_move()
         self.update_direction()
-        log_timing("Valid move search", t0)
+        log_timing("Safe move search", t0)
 
     # Find path to the closest food
     def find_path_to_food(self) -> List[Tuple[int, int]]:
