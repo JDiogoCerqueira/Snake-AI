@@ -629,7 +629,7 @@ class Snake:
                     best_score = score
                     best_path = current.get_path()
                 return score
-
+            
             # 2. Calculate score components
             # Range domain => 0 <= len(new_tiles) <= sight_range + 1
             discovery_score = len(new_tiles) / (self.sight_range + 1)
@@ -670,6 +670,17 @@ class Snake:
                 danger_penalty = 1 - min(abs(current.x - ex) + abs(current.y - ey) 
                                     for ex, ey in self.enemy_body_set) / max_distance
 
+            # Path continuity: promotes straight paths
+            path_continuity = 0.0
+            if self.path and len(self.path) > 1:
+                last_direction = (self.path[-1][0] - self.path[-2][0], 
+                                self.path[-1][1] - self.path[-2][1])
+                current_direction = (current.x - self.path[-1][0],
+                                current.y - self.path[-1][1])
+                # Reward straight paths
+                if last_direction == current_direction:
+                    path_continuity = 0.3
+
             # Calculate final weighted score
             score = (0
                 + 0.45 * discovery_score
@@ -678,6 +689,7 @@ class Snake:
                 - 0.30 * body_penalty
                 - 0.90 * unwanted_food_penalty
                 - 5.00 * danger_penalty
+                + path_continuity
             )
 
             return score
