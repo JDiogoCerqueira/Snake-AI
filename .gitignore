@@ -17,5 +17,3 @@ venv/
 /prebuilt-x??
 /prebuilt_downloads
 
-# macOS generated files
-.DS_Store

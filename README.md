@@ -1,36 +1,44 @@
-[![Review Assignment Due Date](https://classroom.github.com/assets/deadline-readme-button-22041afd0340ce965d47ae6ef1cefeee28c7c493a6346c4f15d667ab976d596c.svg)](https://classroom.github.com/a/rnI3I4bM)
-# ia-snakes
-Snakes clone for AI teaching
+# Snake AI Project
 
-## How to install
+This is a demonstration of a Snake AI agent.
 
-Make sure you are running Python 3.11.
+## Installation
 
-`$ pip install -r requirements.txt`
+Ensure you have Python 3.11 or newer installed.
 
-*Tip: you might want to create a virtualenv first*
+Install the required Python packages:
+```bash
+pip install -r requirements.txt
+```
 
-## How to play
+## How to Run
 
-open 3 terminals:
+You will need to open three separate terminal windows to run the server, the viewer, and the AI agent.
 
-`$ python3 server.py`
+1.  **In the first terminal**, start the game server:
+    ```bash
+    python3 server.py
+    ```
 
-`$ python3 viewer.py`
+2.  **In the second terminal**, start the game viewer:
+    ```bash
+    python3 viewer.py
+    ```
 
-`$ python3 client.py`
+3.  **In the third terminal**, start your AI agent:
+    ```bash
+    python3 student.py
+    ```
 
-to play using the sample client make sure the client pygame hidden window has focus
-
-### Keys
-
-Directions: arrows
+The game will start, and you can watch your AI play in the viewer window.
 
 ## Debug Installation
 
 Make sure pygame is properly installed:
 
+```bash
 python -m pygame.examples.aliens
+```
 
 # Tested on:
-- MacOS 15.0.1
+- Linux (Fedora 41)
